@@ -15,7 +15,10 @@
 ## 近期變更交接（D137～D162）
 
 ### D162：移除 TG、修正搬移後的 autoload 舊路徑誤判（2026-12-08，PLAN v1.116，已套用）
-- **搬移後運作檢查**：搬移後 cycle 在 UTC 04:27～12:53 之間沒有執行（電腦於 UTC 11:30 重開機，排程到 12:53 才啟動，原因待 Louis 確認）。已用官方 API 核對主賽、Market Pulse、MiniBench 33204，空窗期間沒有題目開放或關閉，沒有漏題。恢復後的第一題 47083，三線兩層都完成，預測與留言在 UTC 13:16 送出。D161 套用後 46 輪都沒有送出逾時。
+- **搬移後運作檢查**：搬移後 cycle 在 UTC 04:27～12:53 之間沒有執行，分成兩段：
+  1. UTC 04:27～11:27：電腦醒著（TG 每 30 秒的心跳沒有中斷），cycle 也已載入，但 launchd 在 04:26:38 跑完第一輪後就沒有再觸發（agy 搬移紀錄 04:29:42 顯示 `runs = 1`）。讀不到系統日誌，原因未確認；推測可能與 agy 指令環境內執行的 `launchctl bootstrap` 有關。重開機後重新載入，至今正常觸發。之後重裝排程請在一般終端機執行，裝完後幾分鐘內確認 `runs` 有持續增加。
+  2. UTC 11:27～12:53：macOS 27.2.1 於台北 19:27 自動安裝並在 19:30 重開機（`AutomaticallyInstallMacOSUpdates = 1`、FileVault 開啟、沒有自動登入）。Louis 重開機後沒有操作；排程到台北 20:52 有人使用電腦時才啟動。也就是說，系統自動更新重開後，機器人要等有人解鎖電腦才會恢復。已建議 Louis 關閉自動安裝 macOS 更新，改成在電腦前時手動安裝。
+  已用官方 API 核對主賽、Market Pulse、MiniBench 33204：空窗期間沒有題目開放或關閉，沒有漏題。恢復後的第一題 47083，三線兩層都完成，預測與留言在 UTC 13:16 送出。D161 套用後 46 輪都沒有送出逾時。
 - **TG 移除**：Louis 表示 TG 沒有用處，要求完全拔除；選擇不保留本機 status、D153～D162 一起提交。UTC 約 13:05，主持人以 `telegram_bot.py uninstall` 停止服務（搬移後它持續佔用約 100% CPU），並從 `.env` 刪除三行 TELEGRAM 設定（建議 Louis 再到 BotFather 撤銷 token）。GPT 在暫存複本刪除 8 個模組、5 個專用測試、plist 與 `docs/telegram.md`，並更新 AGENTS／README／PLAN；Claude 審查後於 UTC 13:39:27 套用。`data/team_chat/`、`data/telegram_events.jsonl` 保留為歷史。
 - **autoload 舊路徑**：`autoload.unclosed` 原本以完整絕對路徑比對 manifest，搬移後已結案的 run 被誤判為未結案，前檢因此提早結束。改為比對末四段後，套用後第一輪（13:39:56Z）前檢警告已回到搬移前那一組（Claude plugins／Gemini credits 基準警告、GPT 模型目錄警告；這些自 11/24 起就存在，D149 後不擋線）。
 - **Gemini 舊路徑盤點**：見 `data/operations/d162-tg-removal-20261208/oldpath_audit_report.md`。結論是會影響現行運作的只有 autoload；其餘 7 處恢復流程只在搬移時有未完成作業才會受影響（當時 0 筆），本次不修改。
