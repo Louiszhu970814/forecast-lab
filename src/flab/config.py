@@ -173,6 +173,8 @@ def validate_run_config(data: Any, filename: str = "run_config_v2.json") -> dict
         _require_str(ap_dict, "effort", filename, ap_path)
         _require_str(ap_dict, "cli_status", filename, ap_path)
 
+    from agy_routing import validate as validate_agy_routing
+    validate_agy_routing(root)
     return root
 
 
@@ -218,8 +220,17 @@ def validate_quota_policy(data: Any, filename: str = "quota_policy.json") -> dic
     _require_number(agy, "weekly_cap", filename, agy_path, min_value=0.0, max_value=1.0)
     _require_number(agy, "tier2_per_question_cap", filename, agy_path, min_value=0.0, max_value=1.0)
     credits_zero = _require_bool(agy, "credits_must_be_zero", filename, agy_path)
-    if not credits_zero:
-        raise ConfigError(filename, _join(agy_path, "credits_must_be_zero"), "must be true")
+    fallback = agy.get("ai_credits_fallback", False)
+    if "ai_credits_fallback" in agy:
+        _require_bool(agy, "ai_credits_fallback", filename, agy_path)
+    if credits_zero == fallback or (fallback and root.get("version") not in {"quota_policy_v6", "quota_policy_v7", "quota_policy_v8", "quota_policy_v9"}):
+        raise ConfigError(filename, _join(agy_path, "ai_credits_fallback"),
+                          "requires quota_policy_v6/v7/v8/v9 and credits_must_be_zero=false; otherwise credits must be zero")
+    if "advisory_editing_ai_credits" in agy:
+        editing = _require_bool(agy, "advisory_editing_ai_credits", filename, agy_path)
+        if editing and (root.get("version") != "quota_policy_v9" or not fallback):
+            raise ConfigError(filename, _join(agy_path, "advisory_editing_ai_credits"),
+                              "requires quota_policy_v9 and ai_credits_fallback=true")
     # D101: optional runaway guard; when present it caps registered weekly attempt caps.
     if "weekly_attempts_cap" in agy:
         g_cap = agy["weekly_attempts_cap"]

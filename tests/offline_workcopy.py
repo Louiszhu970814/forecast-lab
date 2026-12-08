@@ -19,6 +19,7 @@ class SyntheticHost:
 
         project = host_root / "project"
         project.mkdir()
+        monkeypatch.setattr(baseline, "ACCEPTANCE_LOG", project / "data" / "acceptance.jsonl")
         monkeypatch.setattr(workdir, "PROJECT_ROOT", project)
         if "test_workdir" in sys.modules:
             monkeypatch.setattr(sys.modules["test_workdir"], "PROJECT_ROOT", project)

@@ -71,7 +71,7 @@ _METADATA_KEYS: frozenset[str] = frozenset(
         "concurrent_agy_kinds",
         "concurrent_agy_counts",
         "concurrent_agy_reason",
-        "quota_layout",
+        "quota_layout", "quota_group", "allow_ai_credits",
         "stale",
         "delayed",
         "command",
@@ -153,6 +153,8 @@ class QuotaSnapshot:
     concurrent_agy_kinds: tuple[str, ...] = ()
     concurrent_agy_counts: dict[str, int] = field(default_factory=dict)
     concurrent_agy_reason: str | None = None
+    quota_group: str | None = None
+    allow_ai_credits: bool | None = None
 
     def __getitem__(self, key: str) -> Any:
         if key in self.buckets and not hasattr(self, key):
@@ -190,6 +192,7 @@ class QuotaSnapshot:
             "concurrent_agy_counts": dict(self.concurrent_agy_counts),
             "concurrent_agy_reason": self.concurrent_agy_reason,
             "quota_layout": argon_buckets(self).layout,
+            **({"quota_group": self.quota_group, "allow_ai_credits": self.allow_ai_credits} if self.quota_group else {}),
         }
 
 
@@ -350,6 +353,7 @@ def parse_snapshot(
         concurrent_agy_kinds=tuple(data.get("concurrent_agy_kinds") or ()),
         concurrent_agy_counts=dict(data.get("concurrent_agy_counts") or {}),
         concurrent_agy_reason=data.get("concurrent_agy_reason"),
+        quota_group=data.get("quota_group"), allow_ai_credits=data.get("allow_ai_credits"),
         **kwargs,
     )
 
@@ -435,8 +439,57 @@ def snapshot(
     return finish(usage_out, credits_out)
 
 
-def credits_ok(snap: QuotaSnapshot | Mapping[str, Any] | None) -> bool:
-    """Return True iff ``remaining_credits`` is explicitly 0 (PLAN §7.7, D54)."""
+def for_model(snapshot, model, *, allow_ai_credits):
+    """Attach quota selection without rewriting the official bucket IDs or readings."""
+    snap = _coerce_snapshot(snapshot)
+    if snap is None:
+        return snapshot
+    return replace(snap, quota_group="3p" if model.startswith("claude-") else "gemini",
+                   allow_ai_credits=allow_ai_credits)
+
+
+def ai_credits_enabled(policy: Mapping[str, Any] | None) -> bool:
+    """D153 opt-in; absent/legacy policy never authorizes paid fallback."""
+    cfg = (policy or {}).get("players", {}).get("gemini", {})
+    return ((policy or {}).get("version") in {"quota_policy_v6", "quota_policy_v7", "quota_policy_v8", "quota_policy_v9"}
+            and cfg.get("ai_credits_fallback") is True and cfg.get("credits_must_be_zero") is False)
+
+
+def credit_balance(snap) -> int | float | None:
+    value = snap.remaining_credits if isinstance(snap, QuotaSnapshot) else parse_credits_json(snap) if isinstance(snap, Mapping) else None
+    try:
+        return value if type(value) in (int, float) and math.isfinite(float(value)) and value >= 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def credits_available(snap, policy, now) -> bool:
+    """Fresh positive balance permits quota fallback, never bypasses attempt/token caps."""
+    if snap is not None and snap.get("allow_ai_credits") is False:
+        return False
+    balance = credit_balance(snap)
+    if (policy or {}).get("version") == "quota_policy_v9":
+        # D156: /credits is a current balance, independent of subscription reset
+        # metadata. Keep the observation age and known-layout checks intact.
+        return (ai_credits_enabled(policy) and balance is not None and balance > 0
+                and observation_fresh(snap, now) and argon_buckets(snap).layout != "unknown")
+    return ai_credits_enabled(policy) and balance is not None and balance > 0 and fresh(snap, now, policy=policy)
+
+
+def forecast_snapshot_fresh(snapshot, policy, now) -> bool:
+    """A current authorized credit balance may replace subscription reset evidence."""
+    return credits_available(snapshot, policy, now) or usage_fresh(snapshot, now)
+
+
+def advisory_editing_credits_enabled(policy) -> bool:
+    return ((policy or {}).get("version") == "quota_policy_v9" and ai_credits_enabled(policy)
+            and policy["players"]["gemini"].get("advisory_editing_ai_credits") is True)
+
+
+def credits_ok(snap: QuotaSnapshot | Mapping[str, Any] | None, *, policy=None) -> bool:
+    """Legacy zero-credit gate; D153 permits an observed nonnegative balance."""
+    if (snap is not None and snap.get("allow_ai_credits") is False and snap.get("quota_group") in {"gemini", "3p"}) or ai_credits_enabled(policy):
+        return credit_balance(snap) is not None
     if snap is None:
         return False
     if isinstance(snap, QuotaSnapshot):
@@ -453,12 +506,12 @@ def credits_ok(snap: QuotaSnapshot | Mapping[str, Any] | None) -> bool:
         return False
 
 
-def fresh(snapshot, now) -> bool:
-    """Admission freshness includes every applicable reset and explicit free credits."""
+def fresh(snapshot, now, *, policy=None) -> bool:
+    """Admission freshness includes applicable resets and the configured credit balance policy."""
     from flab.fail_soft import SNAPSHOT_MAX_AGE_S
     try:
         buckets = argon_buckets(snapshot)
-        return bool(snapshot and not snapshot.get("stale") and credits_ok(snapshot)
+        return bool(snapshot and not snapshot.get("stale") and credits_ok(snapshot, policy=policy)
                     and buckets.layout != "unknown"
                     and 0 <= (now - parse_iso(snapshot["taken_at"])).total_seconds() <= SNAPSHOT_MAX_AGE_S
                     and all(now < parse_iso(b.reset_time) for b in (buckets.weekly, buckets.five_hour) if b))
@@ -641,6 +694,8 @@ def argon_buckets(snapshot: QuotaSnapshot | Mapping | None) -> ArgonBuckets:
     snap = _coerce_snapshot(snapshot)
     if snap is None or not snap.buckets:
         return ArgonBuckets()
+    if snap.quota_group is not None and type(snap.allow_ai_credits) is not bool:
+        return ArgonBuckets()
     expected_names = {"argon": "Gemini 4 Argon", "gemini": "Gemini Models", "3p": "Claude and GPT models"}
     for key, bucket in snap.buckets.items():
         group = KNOWN_BUCKET_TO_GROUP.get(key)
@@ -651,6 +706,12 @@ def argon_buckets(snapshot: QuotaSnapshot | Mapping | None) -> ArgonBuckets:
         return ArgonBuckets()
     third_party = {THIRD_PARTY_WEEKLY_BUCKET_ID, THIRD_PARTY_5H_BUCKET_ID}
     if snap.buckets.keys() & third_party and not third_party <= snap.buckets.keys():
+        return ArgonBuckets()
+    if snap.quota_group == "3p":
+        if not third_party <= snap.buckets.keys():
+            return ArgonBuckets()
+        return ArgonBuckets("agy_third_party", snap.buckets[THIRD_PARTY_WEEKLY_BUCKET_ID], snap.buckets[THIRD_PARTY_5H_BUCKET_ID])
+    if snap.quota_group not in (None, "gemini"):
         return ArgonBuckets()
     if ARGON_BUCKET_ID in snap.buckets:
         return ArgonBuckets("legacy_argon", snap.buckets[ARGON_BUCKET_ID])
@@ -745,6 +806,9 @@ def window_usage(attempts, snapshots, *, current, period="weekly") -> dict | Non
     calls = 0
     for r in attempts:
         if r.get("player", "gemini") != "gemini":
+            continue
+        group = r.get("quota_group") or ("3p" if str(r.get("requested_model_id", "")).startswith("claude-") else "gemini")
+        if group != ("3p" if buckets.layout == "agy_third_party" else "gemini"):
             continue
         began = _parse_iso_safe(r.get("started_at_utc"))
         if began is not None and start <= began.timestamp() < reset.timestamp():
@@ -912,7 +976,7 @@ def manual_admission(snapshot, policy: dict, *, model: str, history_root: Path, 
     info.update(quota_weekly_bucket=buckets.weekly.id, argon_remaining=buckets.weekly.remaining_fraction,
                 reserve=reserve, estimate=estimate_weekly, estimate_samples=weekly_count,
                 estimate_method=WINDOW_ESTIMATE_VERSION)
-    if (model.startswith(("gemini-4-argon-", "gemini-4-carbon-")) or buckets.layout == "ultra_shared") and buckets.weekly.remaining_fraction - estimate_weekly < reserve - QUOTA_EPSILON:
+    if (model.startswith(("gemini-4-argon-", "gemini-4-carbon-", "gemini-4-neon-", "gemini-pro-orchestrator")) or buckets.layout in ("ultra_shared", "agy_third_party")) and buckets.weekly.remaining_fraction - estimate_weekly < reserve - QUOTA_EPSILON:
         return "quota_exhausted", info
     estimate_5h, count = estimate(forecasts, history, current=snapshot, fallback=fallback, tier=tier,
                                   period="five_hour", **settings)

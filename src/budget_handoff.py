@@ -10,9 +10,13 @@ VERSION = "budget_handoff_v2"
 MAX_LINKS = 2
 EXPANSION_VERSION = "budget_handoff_v3"
 CONFIG_HANDOFF_VERSION = "budget_handoff_v4"
+CREDITS_HANDOFF_VERSION = "budget_handoff_v5"
+CAP_HANDOFF_VERSION = "budget_handoff_v6"
+GPT_CAP_HANDOFF_VERSION = "budget_handoff_v7"
+ADVISORY_CREDITS_HANDOFF_VERSION = "budget_handoff_v8"
 MAX_CONFIG_LINKS = 4
 # Each run_config upgrade inside a live window is authorized by its own PLAN decision.
-CONFIG_HANDOFF_AUTHORIZATIONS = frozenset({"PLAN D151", "PLAN D152"})
+CONFIG_HANDOFF_AUTHORIZATIONS = frozenset({"PLAN D151", "PLAN D152", "PLAN D157", "PLAN D158", "PLAN D160"})
 
 
 def superseded(campaign_id, rows):
@@ -56,7 +60,7 @@ def _legacy_source(policy, rows):
 
 def ancestors(policy, rows, *, seen=()):
     """Validate up to two immutable links; v1 rules remain unchanged."""
-    if isinstance(policy.get("budget_handoff"), dict) and policy["budget_handoff"].get("version") == CONFIG_HANDOFF_VERSION:
+    if isinstance(policy.get("budget_handoff"), dict) and policy["budget_handoff"].get("version") in (CONFIG_HANDOFF_VERSION, CREDITS_HANDOFF_VERSION, CAP_HANDOFF_VERSION, GPT_CAP_HANDOFF_VERSION, ADVISORY_CREDITS_HANDOFF_VERSION):
         return config_handoff_ancestors(policy, rows, seen=seen)
     if isinstance(policy.get('budget_handoff'),dict) and policy['budget_handoff'].get('version')==EXPANSION_VERSION:
         if seen:
@@ -178,7 +182,7 @@ def expansion_ancestors(policy, rows):
 
 
 def config_handoff_ancestors(policy, rows, *, seen=()):
-    """Bounded continuous_v11 run_config upgrade handoff preserving root accounting start (PLAN D151/D152)."""
+    """Bounded config/policy upgrades with separately authorized exact cap changes."""
     import discovery
     import market_policy
     if len(seen) >= MAX_CONFIG_LINKS:
@@ -187,18 +191,34 @@ def config_handoff_ancestors(policy, rows, *, seen=()):
     if not isinstance(identity, str) or not identity or identity in seen:
         raise ValueError("handoff identity cycle")
     setting = policy.get("budget_handoff")
+    credits_handoff = isinstance(setting, dict) and setting.get("version") == CREDITS_HANDOFF_VERSION
+    cap_handoff = isinstance(setting, dict) and setting.get("version") == CAP_HANDOFF_VERSION
+    gpt_cap_handoff = isinstance(setting, dict) and setting.get("version") == GPT_CAP_HANDOFF_VERSION
+    advisory_credits = isinstance(setting, dict) and setting.get("version") == ADVISORY_CREDITS_HANDOFF_VERSION
+    policy_handoff = credits_handoff or cap_handoff or gpt_cap_handoff or advisory_credits
     if policy.get("version") != "continuous_v11" or not isinstance(setting, dict) or set(setting) != {
             "version", "source_campaign_id", "source_sha256", "accounting_start", "authorization"} \
-            or setting.get("version") != CONFIG_HANDOFF_VERSION \
-            or setting.get("authorization") not in CONFIG_HANDOFF_AUTHORIZATIONS \
+            or setting.get("version") not in (CONFIG_HANDOFF_VERSION, CREDITS_HANDOFF_VERSION, CAP_HANDOFF_VERSION, GPT_CAP_HANDOFF_VERSION, ADVISORY_CREDITS_HANDOFF_VERSION) \
+            or (setting.get("authorization") != "PLAN D156" if advisory_credits else
+                setting.get("authorization") != "PLAN D155" if gpt_cap_handoff else
+                setting.get("authorization") != "PLAN D154" if cap_handoff else
+                setting.get("authorization") != "PLAN D153" if credits_handoff else
+                setting.get("authorization") not in CONFIG_HANDOFF_AUTHORIZATIONS) \
             or any(k in policy for k in ("rollover", "series_id", "series_sha256", "window_index")):
-        raise ValueError("explicit bounded D151/D152 v4 config handoff required")
+        raise ValueError("explicit bounded D151/D152 v4, D153 v5, D154 v6, D155 v7 or D156 v8 config handoff required")
     old = registered(setting["source_campaign_id"], rows)
     if old.get("version") != "continuous_v11" or old["campaign_id"] in (*seen, identity) \
             or setting["source_sha256"] != hash_obj(old) \
             or any(k in old for k in ("rollover", "series_id", "series_sha256", "window_index")):
         raise ValueError("config handoff source identity, version or hash differs")
-    previous = ancestors(old, rows, seen=(*seen, identity)) if "budget_handoff" in old else []
+    if setting["authorization"] == "PLAN D158":
+        # The current weekly window already has four links. Verify its registered
+        # D157 source as a complete chain under the original four-link limit.
+        if seen or old["campaign_id"] != "d157_agy_routing_20261117" or old.get("budget_handoff", {}).get("authorization") != "PLAN D157":
+            raise ValueError("D158 requires the registered D157 source and must be terminal")
+        previous = ancestors(old, rows)
+    else:
+        previous = ancestors(old, rows, seen=(*seen, identity)) if "budget_handoff" in old else []
     chain = [old, *previous]
     if len({p["campaign_id"] for p in chain}) != len(chain) \
             or any(p["campaign_id"] in (*seen, identity) for p in chain):
@@ -209,13 +229,23 @@ def config_handoff_ancestors(policy, rows, *, seen=()):
     if not parse_iso(old["budget_window_start"]) < start < parse_iso(old["budget_window_end"]) \
             or policy["budget_window_end"] != old["budget_window_end"] or not start < end:
         raise ValueError("config handoff must stay inside and preserve the source window end")
-    for key in ("weekly_attempt_caps", "quota_policy_sha256", "expected_new_questions",
+    if gpt_cap_handoff:
+        if old.get("weekly_attempt_caps") != {"claude": 200, "gemini": 200, "gpt": 130} \
+                or policy.get("weekly_attempt_caps") != {"claude": 200, "gemini": 200, "gpt": 200}:
+            raise ValueError("D155 permits only GPT weekly cap 130 -> 200")
+    elif cap_handoff:
+        if old.get("weekly_attempt_caps") != {"claude": 130, "gemini": 200, "gpt": 130} \
+                or policy.get("weekly_attempt_caps") != {"claude": 200, "gemini": 200, "gpt": 130}:
+            raise ValueError("D154 permits only Claude weekly cap 130 -> 200")
+    elif policy.get("weekly_attempt_caps") != old.get("weekly_attempt_caps"):
+        raise ValueError("config handoff must preserve source caps")
+    for key in ("run_config_sha256" if policy_handoff else "quota_policy_sha256", "expected_new_questions",
                 "repair_reserve", "urgent_slack_s", "venues", "discovery", "market_pulse"):
         if policy.get(key) != old.get(key):
             raise ValueError("config handoff must preserve source caps, venues and schedule policy")
-    if not isinstance(policy.get("run_config_sha256"), str) or not policy["run_config_sha256"] \
-            or policy["run_config_sha256"] == old.get("run_config_sha256"):
-        raise ValueError("config handoff requires a changed run_config_sha256")
+    changed_key = "quota_policy_sha256" if policy_handoff else "run_config_sha256"
+    if not isinstance(policy.get(changed_key), str) or not policy[changed_key] or policy[changed_key] == old.get(changed_key):
+        raise ValueError(f"config handoff requires a changed {changed_key}")
     discovery.validate(policy)
     market_policy.validate(policy)
     successors = [r["campaign"] for r in rows if isinstance(r.get("campaign", {}).get("budget_handoff"), dict)

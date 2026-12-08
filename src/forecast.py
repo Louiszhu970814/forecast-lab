@@ -30,6 +30,7 @@ import acceptance_judge as J  # noqa: E402
 import audit  # noqa: E402
 import baseline  # noqa: E402
 import quota  # noqa: E402
+import agy_routing as AR  # noqa: E402
 import validate as V  # noqa: E402
 from adapters.base import AdapterRequest, AdapterResult, is_metaculus_host, url_host  # noqa: E402
 from flab.config import load_players_enabled, load_quota_policy, load_run_config, load_submit_mode  # noqa: E402
@@ -399,15 +400,16 @@ class LineStop(RuntimeError):
     Louis records a resume (``forecast.py resume``); otherwise it ends this run only (§7.5, §7.7)."""
 
     def __init__(self, reason: str, *, notify: bool = False, quota_retry_at_utc: str | None = None,
-                 quota_wait: str = "quota_5h_wait") -> None:
+                 quota_wait: str = "quota_5h_wait", quota_group: str | None = None) -> None:
         super().__init__(reason)
         self.notify = notify
         self.quota_retry_at_utc = quota_retry_at_utc
         self.outcome = quota_wait if quota_retry_at_utc else "line_stopped"
+        self.quota_group = quota_group
 
 
 def line_stopped(log: Path, player: str, forecasts_log: Path | None = None, *, now=None,
-                 persistent: bool | None = None) -> dict[str, Any] | None:
+                 persistent: bool | None = None, cfg: dict | None = None) -> dict[str, Any] | None:
     """The stop in force for this line, or None.
 
     D149: by default only time-bounded waits (those with ``until``) count. Recorded
@@ -444,6 +446,8 @@ def line_stopped(log: Path, player: str, forecasts_log: Path | None = None, *, n
             if s.get("until") and now < parse_iso(s["until"])
             and (s.get("reason") in FS.TIMED_WAIT_REASONS or str(s.get("reason") or "").startswith("quota_exhausted:"))
         ]
+    if cfg is not None:
+        pending_stops = [r for r in pending_stops if not (str(r.get("reason", "")).startswith("quota") and AR.supersedes_quota_wait(cfg, log.parent, now, r))]
     state = pending_stops[-1] if pending_stops else None
     if state:
         return state
@@ -455,7 +459,7 @@ def line_stopped(log: Path, player: str, forecasts_log: Path | None = None, *, n
     records = [*records, *({**r, "type": "forecast_attempt"} for r in advisory)]
     for r in advisory:
         if r["player"] == player and r.get("error_type") == "quota_exhausted" and \
-                now < parse_iso(r["quota_retry_at_utc"]):
+                now < parse_iso(r["quota_retry_at_utc"]) and not AR.supersedes_quota_wait(cfg or {}, log.parent, now, r):
             return {"type": "line_stop", "player": player, "at": r["finished_at_utc"],
                     "until": r["quota_retry_at_utc"], "reason": "advisory_quota_backoff"}
     completed = {r.get("attempt_id") for r in records if r.get("player") == player}
@@ -845,11 +849,11 @@ def argon_estimate(quota_log: Path, policy: dict[str, Any], forecasts_log: Path,
 
 def quota_model_check(before, after, result) -> str:
     layouts = (quota.argon_buckets(before).layout, quota.argon_buckets(after).layout)
-    if "ultra_shared" in layouts:
+    if any(x in ("ultra_shared", "agy_third_party") for x in layouts):
         log_check = (result.usage_raw or {}).get("log_model_check")
         if log_check == "mismatch":
             return "mismatch"
-        if layouts != ("ultra_shared", "ultra_shared") or any(
+        if layouts[0] != layouts[1] or any(
                 s is None or s.get("stale") or quota.has_concurrent_activity(s) for s in (before, after)):
             return "undetermined"
         return "verified" if log_check == "verified" else "undetermined"
@@ -859,17 +863,20 @@ def quota_model_check(before, after, result) -> str:
 
 
 def gemini_admission(ctx: Context, before: Any) -> tuple[str | None, dict[str, Any]]:
-    """(reason not to start or None, the numbers used): credits must be 0, the snapshot trustworthy,
-    and Argon must stay above the reserve line after the estimated use."""
+    """Admit subscription capacity or D153 fresh positive credits; preserve legacy defaults."""
     buckets = quota.argon_buckets(before)
     if buckets.layout == "unknown":
         return quota.UNKNOWN_LAYOUT_REASON, {"quota_layout": buckets.layout}
-    if not quota.credits_ok(before):
-        return "agy AI credits are not confirmed as 0 (§7.7, D54)", {}
-    if not quota.fresh(before, ctx.now()):
+    policy = ctx.quota_policy or load_quota_policy()
+    if not quota.credits_ok(before, policy=policy):
+        return ("agy AI credits balance is unknown or invalid (D153)" if quota.ai_credits_enabled(policy)
+                else "agy AI credits are not confirmed as 0 (§7.7, D54)"), {}
+    if quota.credits_available(before, policy, ctx.now()):
+        return None, {"quota_layout": buckets.layout, "ai_credits_fallback_available": True,
+                      "quota_policy_version": policy["version"], "remaining_credits": quota.credit_balance(before)}
+    if not quota.fresh(before, ctx.now(), policy=policy):
         return "quota_exhausted: the /usage snapshot or reset is stale", {}
     remaining = buckets.weekly.remaining_fraction
-    policy = ctx.quota_policy or load_quota_policy()
     reserve = 1 - float(policy["players"]["gemini"]["weekly_cap"])
     estimate, samples = argon_estimate(ctx.quota_log, policy, ctx.forecasts_log, tier=ctx.tier, current=before)
     used = {"quota_layout": buckets.layout, "quota_weekly_bucket": buckets.weekly.id, "argon_remaining": remaining, "estimate": estimate, "estimate_samples": samples, "estimate_method": quota.WINDOW_ESTIMATE_VERSION, "reserve": reserve}
@@ -912,6 +919,12 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         raise PreflightError("tier 2 requires audited inputs and disabled subagents")
     repair = kind == "format_repair"
     model_cfg = ctx.cfg["players"][player][f"tier{ctx.tier}"]
+    # A D158 base can be awaiting its one tool-less repair at the D160 cutover.
+    repair_base = prev if repair and ctx.cfg.get("version") == "run_config_v8" else None
+    if player == "gpt" and repair_base and repair_base.get("requested_model_id") == model_cfg["model"]:
+        prior_effort = repair_base.get("requested_effort")
+        if prior_effort == ("medium" if ctx.tier == 1 else "high"):
+            model_cfg = {**model_cfg, "effort": prior_effort}
     limit = int(ctx.cfg["timeouts_s"]["repair" if repair else f"tier{ctx.tier}"])
     deadline = V.submit_deadline(snap, ctx.cfg["deadlines"])
     decide_by = practice_cutoff or decision_deadline(snap, ctx.cfg)
@@ -931,19 +944,31 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
 
     require_time(f"a {kind} attempt")
     quota_before = quota_after = None
+    route_metadata = {}
+
+    def route_snapshot(observed):
+        nonlocal model_cfg, route_metadata
+        model_cfg, observed, route_metadata = AR.select(ctx.cfg, ctx.forecasts_log.parent, ctx.now(),
+            observed, ctx.quota_policy or load_quota_policy(), tier=ctx.tier)
+        if repair_base and route_metadata.get("agy_route") == "neon":
+            prior = AR.CARBON_PROFILES[ctx.tier]
+            if (repair_base.get("requested_model_id"), repair_base.get("requested_effort")) == (prior["model"], prior["effort"]):
+                model_cfg = prior
+                route_metadata["agy_route"] = "carbon"
+        return observed
     stop_after = None
     safety_stop_after = None
     admission: dict[str, Any] = {}
     attempt_id = new_id("att")
     if gemini:
         try:
-            quota_before = ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left())))
+            quota_before = route_snapshot(ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left()))))
         except Exception as exc:  # noqa: BLE001 - any failure means the run may not start
             raise LineStop(f"agy /usage before the run failed: {type(exc).__name__}: {exc}") from exc
         refreshed = False
-        if not quota.usage_fresh(quota_before, ctx.now()):
+        if not quota.forecast_snapshot_fresh(quota_before, ctx.quota_policy or load_quota_policy(), ctx.now()):
             try:
-                quota_before = ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left())))
+                quota_before = route_snapshot(ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left()))))
                 refreshed = True
             except Exception as exc:
                 raise LineStop(f"agy quota refresh failed: {type(exc).__name__}") from exc
@@ -956,7 +981,7 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
                 append_record(ctx.quota_log, {"type": "quota_admission_denied", "attempt_id": attempt_id,
                     "player": player, "tier": ctx.tier, "at": to_iso(ctx.now()), "reason": reason, **admission})
             raise LineStop(reason, quota_retry_at_utc=admission.get("quota_retry_at_utc"),
-                           quota_wait=admission.get("quota_wait", "quota_5h_wait"))
+                           quota_wait=admission.get("quota_wait", "quota_5h_wait"), quota_group=route_metadata.get("quota_group"))
     # recomputed after the quota query, and leaving time for the one after the run (§3.5)
     timeout = int(min(limit, require_time(f"a {kind} attempt after the quota check")))
     # Recheck after an external quota query as well: late audits must precede every exposure.
@@ -971,7 +996,7 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
     try:
         req = AdapterRequest(player=player, profile="format_repair" if repair else f"tier{ctx.tier}", prompt=prompt, schema=sch,
                              workdir=workdir, raw_dir=raw_dir, model=model_cfg["model"], effort=model_cfg["effort"],
-                             timeout_s=timeout)
+                             timeout_s=timeout, allow_ai_credits=gemini and (quota_before.get("allow_ai_credits") if route_metadata else quota.ai_credits_enabled(ctx.quota_policy or load_quota_policy())))
         # Reserve only after quota checks and filesystem setup; persist an outcome even if a later
         # check prevents starting. Unknown process death remains distinguishable by the start log.
         if ctx.recheck_inputs is not None:
@@ -979,11 +1004,11 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         if gemini:
             # Filesystem/input validation may outlive the snapshot. This is before
             # before_attempt -> Budget.reserve's cross-line transaction.
-            if not quota.usage_fresh(quota_before, ctx.now()):
+            if not quota.forecast_snapshot_fresh(quota_before, ctx.quota_policy or load_quota_policy(), ctx.now()):
                 if refreshed:
                     raise LineStop("quota snapshot expired after its one refresh")
                 try:
-                    quota_before = ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left())))
+                    quota_before = route_snapshot(ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left()))))
                 except Exception as exc:
                     raise LineStop(f"agy quota refresh failed: {type(exc).__name__}") from exc
                 refreshed = True
@@ -993,13 +1018,33 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
                 reason, admission = gemini_admission(ctx, quota_before)
                 if reason:
                     raise LineStop(reason, quota_retry_at_utc=admission.get("quota_retry_at_utc"),
-                                   quota_wait=admission.get("quota_wait", "quota_5h_wait"))
+                                   quota_wait=admission.get("quota_wait", "quota_5h_wait"), quota_group=route_metadata.get("quota_group"))
+        if gemini and route_metadata:
+            # Re-select at the actual start boundary, including a repair that crosses restore_at.
+            quota_before = route_snapshot(quota_before)
+            req = replace(req, model=model_cfg["model"], effort=model_cfg["effort"],
+                          allow_ai_credits=quota_before.allow_ai_credits)
+            with transaction(ctx.quota_log.parent):
+                append_record(ctx.quota_log, {"type": "quota_snapshot", "attempt_id": attempt_id,
+                    "when": "before", **quota.record_snapshot(quota_before)})
+            reason, admission = gemini_admission(ctx, quota_before)
+            if reason:
+                raise LineStop(reason, quota_retry_at_utc=admission.get("quota_retry_at_utc"),
+                               quota_wait=admission.get("quota_wait", "quota_5h_wait"), quota_group=route_metadata.get("quota_group"))
         require_time(f"a {kind} attempt")
         if ctx.before_attempt is not None:
             ctx.before_attempt(kind, attempt_id)
             admitted = True
         if ctx.recheck_inputs is not None:
             ctx.recheck_inputs()
+        if gemini and route_metadata:
+            current_route = AR.metadata(ctx.cfg, ctx.forecasts_log.parent, ctx.now())
+            if current_route.get("quota_group") != route_metadata.get("quota_group"):
+                # The budget reservation belongs to the old quota snapshot. Close it
+                # as not started and let the next poll reserve against the new group.
+                raise LineStop("agy route changed during admission; reserve against the new quota group",
+                               quota_retry_at_utc=to_iso(ctx.now() + timedelta(seconds=1)),
+                               quota_group=current_route.get("quota_group"))
         timeout = int(min(limit, require_time("the admitted CLI start")))
         req = replace(req, timeout_s=timeout)
         started = ctx.now()
@@ -1007,12 +1052,15 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         # so that question stays unresolved instead of obtaining a fresh attempt budget.
         start_record = {
             "type": "forecast_attempt_started", "attempt_id": attempt_id, "run_id": ctx.run_id,
+            "requested_model_id": req.model, "requested_effort": req.effort, **route_metadata,
             "player": player, "question_id": qid, "question_snapshot_id": snap.get("snapshot_id"),
             "tier": ctx.tier, "attempt_kind": kind, "prev_attempt_id": (prev or {}).get("attempt_id"),
             "reconciliation_id": inputs.get("record_id"), "input_attempt_ids": inputs.get("input_attempt_ids"),
             "input_order": inputs.get("input_order"),
             "admission_decision_id": inputs.get("admission_decision_id"),
             "started_at_utc": to_iso(started), "pipeline_version": PIPELINE_VERSION,
+            "ai_credits_fallback_enabled": req.allow_ai_credits,
+            "quota_policy_version": (ctx.quota_policy or load_quota_policy()).get("version"),
             **orphan.metadata(workdir, raw_dir, timeout, started)}
         with transaction(ctx.forecasts_log.parent):
             if kind == "rerun" and prev and prev.get("error_type") == "tool_scope_violation":
@@ -1036,6 +1084,8 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         if gemini:
             try:
                 quota_after = ctx.quota_snapshot(timeout_s=min(QUOTA_QUERY_S, max(1.0, seconds_left())))
+                if route_metadata:
+                    quota_after = quota.for_model(quota_after, req.model, allow_ai_credits=req.allow_ai_credits)
             except Exception as exc:  # noqa: BLE001 - record the attempt, then stop the line
                 stop_after = f"agy /usage after the run failed: {type(exc).__name__}"
                 ctx.adapter.apply_quota_model_check(result, "undetermined")
@@ -1045,7 +1095,14 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
                                                   **quota.record_snapshot(quota_after)})
                 ctx.adapter.apply_quota_model_check(result, quota_model_check(quota_before, quota_after, result))
                 credits = quota_after.remaining_credits
-                if isinstance(credits, (int, float)) and not isinstance(credits, bool) and math.isfinite(credits) and credits != 0:
+                if route_metadata and not req.allow_ai_credits:
+                    before_credits = quota_before.remaining_credits
+                    valid_credit = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+                    if not valid_credit(before_credits) or not valid_credit(credits):
+                        safety_stop_after = "agy AI credits observation unknown while D157 disables credits"
+                    elif credits < before_credits:
+                        safety_stop_after = "agy AI credits decreased while D157 disables credits"
+                if not route_metadata and not req.allow_ai_credits and isinstance(credits, (int, float)) and not isinstance(credits, bool) and math.isfinite(credits) and credits != 0:
                     safety_stop_after = "agy AI credits are nonzero after the run (D54)"
     finally:
         try:
@@ -1108,6 +1165,7 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         "admission_decision_id": inputs.get("admission_decision_id"),
         "audit_flags": aud["audit_flags"], "audit_event_id": aud["audit_event_id"],
         "player": player, "requested_model_id": model_cfg["model"], "requested_effort": model_cfg["effort"],
+        **route_metadata,
         "reported_model_id": result.reported_model_id, "model_check": result.model_check,
         "inherited_model_mismatch": inherited_mismatch,
         "cli_version": result.cli_version, "prompt_version": ("repair_v2" if ctx.tier == 2 else REPAIR_PROMPT_VERSION) if repair else
@@ -1126,6 +1184,11 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         "quota_after": getattr(quota_after, "snapshot_id", None),
         "quota_after_error": stop_after,
         "safety_stop_reason": safety_stop_after,
+        "quota_policy_version": (ctx.quota_policy or load_quota_policy()).get("version"),
+        "ai_credits_fallback_enabled": req.allow_ai_credits,
+        **({"ai_credits_before": quota.credit_balance(quota_before),
+            "ai_credits_after": quota.credit_balance(quota_after),
+            "ai_credits_cost_status": "unattributed_balance_observations"} if gemini else {}),
         **({"quota_layout": quota.argon_buckets(quota_before).layout,
             "quota_model_verification_version": quota.MODEL_VERIFICATION_VERSION,
             "quota_cost_status": "trusted" if quota.quota_drop(quota_before, quota_after) is not None else "undetermined"}
@@ -1175,7 +1238,9 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         raise LineStop(f"{LEAK_STOP_COUNT} or more leak_confirmed answers within {LEAK_WINDOW_DAYS} days: "
                        "stop the line and notify Louis (§7.5)", notify=True)
     if error_type == "quota_exhausted":
-        raise LineStop(f"quota_exhausted: pause line until {rec['quota_retry_at_utc']} (fixed backoff, §7.5)")
+        if gemini and route_metadata.get("quota_group") == "gemini":
+            AR.activate(ctx.cfg, ctx.forecasts_log.parent, finished, "official_cli_quota_exhausted", attempt_id=attempt_id)
+        raise LineStop(f"quota_exhausted: pause line until {rec['quota_retry_at_utc']} (fixed backoff, §7.5)", quota_group=route_metadata.get("quota_group"))
     return {**rec, "_raw_text": raw_text, "_basis": next_basis}
 
 
@@ -1358,11 +1423,11 @@ def run(player: str, question_ids: list[int], *, allow_unapproved_baseline: bool
         recover_interrupted(ctx)
         if ctx.tier != 1:
             raise PreflightError("forecast.run is tier 1 only; use the gated reconciliation API for tier 2")
-        stop = line_stopped(ctx.line_status_log, player, ctx.forecasts_log, now=ctx.now())
+        stop = line_stopped(ctx.line_status_log, player, ctx.forecasts_log, now=ctx.now(), cfg=ctx.cfg)
         if stop:
             pf.problems.append(f"line stopped since {stop['at']}: {stop['reason']} (resume with forecast.py resume)")
         for r in read_records(ctx.forecasts_log) if ctx.forecasts_log.exists() else []:
-            if r.get("player") == player and r.get("error_type") == "quota_exhausted":
+            if r.get("player") == player and r.get("error_type") == "quota_exhausted" and not AR.supersedes_quota_wait(cfg, ctx.forecasts_log.parent, ctx.now(), r):
                 retry_at = r.get("quota_retry_at_utc") or to_iso(parse_iso(r["finished_at_utc"]) + timedelta(seconds=QUOTA_BACKOFF_S))
                 if ctx.now() < parse_iso(retry_at):
                     pf.problems.append(f"quota_exhausted: line paused until {retry_at}")

@@ -1,23 +1,23 @@
 {
   "version": "continuous_v11",
-  "campaign_id": "d152_forecast_timeouts_20261113",
+  "campaign_id": "auto_20261208T0400Z",
   "venues": [
     "main",
     "minibench",
     "market_pulse"
   ],
-  "budget_window_start": "2026-11-13T17:56:41.870Z",
-  "budget_window_end": "2026-11-17T04:00:00.000Z",
+  "budget_window_start": "2026-12-08T04:00:00.000Z",
+  "budget_window_end": "2026-12-15T04:00:00.000Z",
   "weekly_attempt_caps": {
-    "claude": 130,
+    "claude": 200,
     "gemini": 200,
-    "gpt": 130
+    "gpt": 200
   },
   "expected_new_questions": 10,
   "repair_reserve": 2,
   "urgent_slack_s": 120,
-  "run_config_sha256": "a2363599cc121add356b4f41236bf47abbfae455f12a8beb996fafd007838528",
-  "quota_policy_sha256": "3e11aeab8eca0fae1987e202779f49f60704f13737e3665a18c49e48e0a6ee23",
+  "run_config_sha256": "936cc71ea947673368aa398dbae1cc89b0dac55d0fcb90c0d1970cf6750fa3a3",
+  "quota_policy_sha256": "024e27efdc4be7f2dfdfc3a86b51959eead05db55c1ed3c19858cf8ee3bfc5ab",
   "discovery": {
     "version": "discovery_v1",
     "interval_s": 1800,
@@ -35,11 +35,6 @@
     "priority": "after_main_and_minibench",
     "reserve_both_tiers_for_expected_arrivals": true
   },
-  "budget_handoff": {
-    "version": "budget_handoff_v4",
-    "source_campaign_id": "d151_gemini_carbon_20261112",
-    "source_sha256": "61eac877a2b6b2b1bc53a700573d7b190e45bbec58fb5eac6ca5764d9ad922c9",
-    "accounting_start": "2026-11-10T04:00:00.000Z",
-    "authorization": "PLAN D152"
-  }
+  "renewed_from": "auto_20261201T0400Z",
+  "renewal_authorization": "PLAN D149"
 }

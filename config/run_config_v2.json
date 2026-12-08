@@ -1,5 +1,5 @@
 {
-  "version": "run_config_v5",
+  "version": "run_config_v8",
   "players": {
     "claude": {
       "tier1": {
@@ -15,24 +15,24 @@
     },
     "gemini": {
       "tier1": {
-        "model": "gemini-4-carbon-medium",
-        "effort": "medium"
+        "model": "gemini-4-neon-high",
+        "effort": "high"
       },
       "tier2": {
-        "model": "gemini-4-carbon-high",
-        "effort": "high",
+        "model": "gemini-4-neon-xhigh",
+        "effort": "xhigh",
         "subagents_enabled": false,
         "max_subagents": 3
       }
     },
     "gpt": {
       "tier1": {
-        "model": "gpt-6-astra",
-        "effort": "medium"
+        "model": "gpt-6.2-astra",
+        "effort": "xhigh"
       },
       "tier2": {
-        "model": "gpt-6-astra",
-        "effort": "high",
+        "model": "gpt-6.2-astra",
+        "effort": "ultra",
         "subagents_enabled": false,
         "max_subagents": 3
       }
@@ -84,6 +84,16 @@
     "forecast_timeouts": "D152：第 1 層與第 2 層預測逾時皆為 1800 秒；實際可用時間仍以題目決策截止時間為上限",
     "tier2_subagents_enabled": "暫定：各線 tier2.subagents_enabled 預設為 false，待 §7.6 子代理驗收通過後再個別開啟",
     "acceptance_models": "待 W4～W6 確認：acceptance 區塊中 claude 的 Haiku 具體模型別名與三線 CLI 實際可用的參數寫法，於 W4～W6 確認",
-    "schema_keys": "暫定：JSON 欄位階層與鍵名為 M1-W1 暫定"
+    "schema_keys": "暫定：JSON 欄位階層與鍵名為 M1-W1 暫定",
+    "agy_routing": "D160：Gemini 主設定為 Neon high／xhigh；D157 的 Opus 有界備援與既有事件沿用原截止時間，恢復時採用本版主設定。"
+  },
+  "agy_routing": {
+    "version": "agy_routing_v1",
+    "authorization": "PLAN D157",
+    "start_at": "2026-11-17T15:00:00.000Z",
+    "restore_at": "2026-11-21T00:30:00.000Z",
+    "fallback_model": "claude-opus-5-5-high",
+    "fallback_effort": "high",
+    "use_ai_credits_before_restore": false
   }
 }

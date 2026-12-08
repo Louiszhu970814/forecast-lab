@@ -23,9 +23,19 @@
 | Gemini | 模型隊員、計畫審查、開發協助 | Antigravity CLI（Louis 的 Google AI Ultra） |
 | GPT | 模型隊員、計畫審查、開發協助 | Codex CLI（女友的 ChatGPT 帳號） |
 
-## 使用額度（D141）
+## 使用額度（D141／D153／D154／D155／D156／D157）
 
 - Claude 目前使用 US$20／月訂閱，額度較有限；Google 使用 AI Ultra，agy 可使用 Claude Opus 5.5，且其 Claude 與 Gemini 額度桶分開計算。Claude Code 的剩餘額度偏低、不足或已耗盡時，可改用官方 agy 的 Claude Opus 5.5 接續工作，並分開記錄模型、來源 CLI 與額度桶。開發與審查可依此使用備援；正式預測接入備援須依 `PLAN.md` §5.3、§7、§16 完成設定升版與隔離驗收，不因本條規則直接啟用自動切換。完整規則以 `PLAN.md` §9、D141 為準。
+
+- D153：Louis 已授權 Gemini 預測在訂閱額度耗盡時使用既有 AI credits 備援，透過官方 agy 的 `useG1Credits`，不自動購買或儲值；既有每週嘗試與 token 上限不變。詳細範圍與紀錄以 `PLAN.md` §7.7、§9、D153 為準。
+
+- D154：Claude 專案每週嘗試上限由 130 提高至 200；Gemini 200、GPT 130 維持。保留本週已用次數、機器人優先與預留、token／並行限制；不代表增加官方訂閱額度，不啟用付費 API 或自動購買。詳細紀錄見 `PLAN.md` §9、D154。
+
+- D155：GPT 專案每週嘗試上限由 130 提高至 200；現行 Claude、Gemini、GPT 各 200。其餘歷史計數、預留、token、官方額度與優先規則延續 D154，詳細紀錄見 `PLAN.md` §9、D155。
+
+- D156：Gemini 既有 credits 備援亦用於人類研究及最後英文留言編輯；新鮮正值餘額不因訂閱 reset 缺漏而拒絕。只補從未准入／執行的缺線，已完成／失敗／未知不重跑；編輯單獨計入共用上限，保留機器人優先與預留，不自動購買或儲值。詳見 `PLAN.md` §7.7、§8、D156。
+
+- D157：依 Louis 最後確認，Gemini 預設保留原 Carbon medium／high；訂閱耗盡期間使用官方 agy Opus5.5 High，台北2026-11-21 08:30起回原 Carbon。期間預測不使用 AI credits；不啟用 Orchestrator，不新增第四票，保留 Gemini 槽週計數及200上限；實際 family／CLI／額度桶分開記錄。詳見 PLAN §7.7、§9、D157。
 
 ## 硬性規則（任何情況都不可違反）
 
@@ -52,9 +62,3 @@
 - 所有資料以 JSON Lines 追加寫入，不覆寫歷史紀錄。
 - 時間一律以 UTC 的 ISO 8601 格式記錄。
 - 任何會改變預測行為的修改（prompt、模型參數、篩題條件）都要升版並寫入 §16。
-
-## 手機工作對話（D91／D148）
-
-- 主持人開始工作及每個實作／驗證檢查點，先用 `.venv/bin/python src/project_control.py status` 查看狀態；更新進度用 `publish`，操作見 `docs/telegram.md`。
-- 進度摘要須有來源、完成／阻塞／待決與下一步；不得放入開放或即將開放題目的預測正文、機率、理由或憑證。PLAN 仍是唯一規格來源。
-- 依 D148，TG 只用於查詢進度、有無卡線與近 24 小時預測營運計數（只呈現目前事項），不做手機操控、選項續作或開發功能。

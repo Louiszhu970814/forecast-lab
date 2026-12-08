@@ -33,6 +33,7 @@ def session(fx, monkeypatch):
     data = project/'data'
     append_record(data/'acceptance.jsonl',{'type':'baseline_approved',**snap})
     monkeypatch.setattr(M.W,'require_active',lambda *a: None)
+    monkeypatch.setattr(M.orphan,'boot_id',lambda:'synthetic-boot')
     monkeypatch.setattr(M.orphan,'no_process',lambda paths:True)
     calls = []
     def execute(req):
@@ -68,7 +69,7 @@ def test_success_has_three_calls_six_postchecks_and_no_approval(session):
     rows=read_complete(s.root/'acceptance.jsonl')
     assert len([r for r in rows if r['type']=='baseline_approved'])==1
     starts=[r for r in rows if r['type']=='acceptance_call_started']
-    assert len(starts)==3 and all(r['source']=='autoload' and r['boot_id'] for r in starts)
+    assert len(starts)==3 and all(r['source']=='autoload' and r['boot_id']=='synthetic-boot' for r in starts)
     assert len([r for r in rows if r['type']=='acceptance_call_finished'])==3
     assert A.unclosed(s.root/'acceptance.jsonl')==[]
     assert list(session.fx.home.iterdir())==[]
@@ -153,6 +154,23 @@ def test_unclosed_requires_durable_result_and_manifest(tmp_path,fault):
     if fault=='parent_link':
         moved=tmp_path/'moved'; manifest.parent.rename(moved); manifest.parent.symlink_to(moved)
     assert A.unclosed(log)==[run]
+
+
+@pytest.mark.parametrize(("recorded", "pending"), [
+    ("/old/data/autoload_backups/autoload_test/manifest.jsonl", []),
+    ("/old/data/autoload_backups/autoload_other/manifest.jsonl", ["autoload_test"]),
+    ("data/autoload_backups/autoload_test/manifest.jsonl", ["autoload_test"]),
+], ids=["moved-project", "different-run", "relative-path"])
+def test_unclosed_after_project_move(tmp_path, recorded, pending):
+    run = "autoload_test"
+    data = tmp_path / "current" / "data"
+    log = data / "acceptance.jsonl"
+    append_record(log, {"type": "autoload_run_started", "run_id": run, "manifest": recorded})
+    append_record(log, {"type": "autoload_result", "run_id": run, "restore_ok": True})
+    append_record(data / "autoload_backups" / run / "manifest.jsonl",
+                  {"type": "closed", "run_id": run, "restore_ok": True})
+
+    assert A.unclosed(log) == pending
 
 
 @pytest.mark.parametrize('crash_at',['before_write','after_write','after_truncate'])

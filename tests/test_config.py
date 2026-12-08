@@ -38,12 +38,12 @@ def test_all_actual_config_files_validate() -> None:
     }
 
     run_cfg = load_run_config()
-    assert run_cfg["version"] == "run_config_v5"
+    assert run_cfg["version"] == "run_config_v8"
     assert run_cfg["players"]["claude"]["tier1"] == {"model": "claude-opus-5-5", "effort": "medium"}
-    assert run_cfg["players"]["gemini"]["tier1"] == {"model": "gemini-4-carbon-medium", "effort": "medium"}
-    assert run_cfg["players"]["gemini"]["tier2"]["model"] == "gemini-4-carbon-high"
-    assert run_cfg["players"]["gemini"]["tier2"]["effort"] == "high"
-    assert run_cfg["players"]["gpt"]["tier1"] == {"model": "gpt-6-astra", "effort": "medium"}
+    assert run_cfg["players"]["gemini"]["tier1"] == {"model": "gemini-4-neon-high", "effort": "high"}
+    assert run_cfg["players"]["gemini"]["tier2"]["model"] == "gemini-4-neon-xhigh"
+    assert run_cfg["players"]["gemini"]["tier2"]["effort"] == "xhigh"
+    assert run_cfg["players"]["gpt"]["tier1"] == {"model": "gpt-6.2-astra", "effort": "xhigh"}
     assert run_cfg["timeouts_s"] == {"tier1": 1800, "tier2": 1800, "repair": 300}
     assert all(run_cfg["players"][p]["tier2"]["max_subagents"] == 3 for p in ("claude", "gemini", "gpt"))
     assert run_cfg["escalation"]["binary_log_odds_diff"] == 1.0
@@ -63,12 +63,13 @@ def test_all_actual_config_files_validate() -> None:
     assert agg_cfg["multiple_choice"]["smoothing_epsilon"] == 0.02
 
     quota_cfg = load_quota_policy()
-    assert quota_cfg["version"] == "quota_policy_v5"
+    assert quota_cfg["version"] == "quota_policy_v9"
     assert quota_cfg["players"]["gemini"]["weekly_cap"] == 1.0
     assert quota_cfg["players"]["gemini"]["tier2_per_question_cap"] == 0.05
-    assert quota_cfg["players"]["gemini"]["credits_must_be_zero"] is True
-    assert quota_cfg["players"]["claude"]["weekly_attempts_cap"] == 130
-    assert quota_cfg["players"]["gpt"]["weekly_attempts_cap"] == 130
+    assert quota_cfg["players"]["gemini"]["credits_must_be_zero"] is False
+    assert quota_cfg["players"]["gemini"]["ai_credits_fallback"] is True
+    assert quota_cfg["players"]["claude"]["weekly_attempts_cap"] == 200
+    assert quota_cfg["players"]["gpt"]["weekly_attempts_cap"] == 200
     assert quota_cfg["players"]["gemini"]["weekly_attempts_cap"] == 200
     assert quota_cfg["token_multiplier_cap"] == 3
     assert quota_cfg["max_concurrency_per_player"] == 1

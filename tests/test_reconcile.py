@@ -384,7 +384,7 @@ def test_gemini_tier2_uses_high_model_and_quota_checks(ctx, monkeypatch):
     monkeypatch.setattr(F.quota, "judge", lambda a, b: "verified")
     result = run_good(ctx)
     req = ctx.adapter.requests[0]
-    assert (req.model, req.effort, req.profile) == ("gemini-4-carbon-high", "high", "tier2")
+    assert (req.model, req.effort, req.profile) == (ctx.cfg["players"]["gemini"]["tier2"]["model"], ctx.cfg["players"]["gemini"]["tier2"]["effort"], "tier2")
     assert len(result["admissions"]) == 1 and tier2(ctx)[0]["quota_admission"]["estimate"] == .05
 
 
@@ -418,7 +418,7 @@ def test_gpt_path_uses_catalog_with_tier2_profile(ctx):
     ctx.player = "gpt"
     ctx.preflight = F.Preflight("gpt", tier=2, catalog={"test": "catalog"})
     run_good(ctx)
-    assert (ctx.adapter.requests[0].profile, ctx.adapter.requests[0].model) == ("tier2", "gpt-6-astra")
+    assert (ctx.adapter.requests[0].profile, ctx.adapter.requests[0].model) == ("tier2", "gpt-6.2-astra")
 
 
 @pytest.mark.parametrize("revision", ["late_audit", "config"])

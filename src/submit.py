@@ -30,7 +30,7 @@ from project_policy import trial_membership_error
 from question_mapping import select_question
 from submit_contract import ConfirmedFailure, Readback
 
-VERSION = "submit_v12"
+VERSION = "submit_v13"
 BUSY_EXIT_CODE = 75
 FORECAST_PATH = "/api/questions/forecast/"
 COMMENT_PATH = "/api/comments/create/"
@@ -171,10 +171,31 @@ class Submitter:
         self.now, self.sleep = now, sleep
         self.log = self.root / "submissions.jsonl"
         self.probe_question_types = probe_question_types
+        self._ledger_cache = {}
+        self._history_rows, self._history_index = None, {}
+
+    def _cached(self, path):
+        """Parse an append-only ledger again only when its file identity, size or mtime changes.
+
+        submit_v13 (PLAN D161): a run used to reparse submissions.jsonl about 3,000 times.
+        Stat before reading, so a concurrent append can only cause an extra reread, never a
+        stale hit. Callers hold transaction(self.root) and must not mutate the shared rows.
+        """
+        try:
+            st = path.stat()
+            key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        except FileNotFoundError:
+            key = None
+        hit = self._ledger_cache.get(path)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        rows = read_complete(path)
+        self._ledger_cache[path] = (key, rows)
+        return rows
 
     def _rows(self):
         with transaction(self.root):
-            return read_complete(self.log)
+            return list(self._cached(self.log))
 
     def _event(self, intent, status, **extra):
         with transaction(self.root):
@@ -355,7 +376,19 @@ class Submitter:
                     "allow_resubmit": mode["mode"] == "trial" and self.allow_resubmit.get(snap["tournament_id"]) is True}
 
     def _history(self, intent):
-        return [r for r in self._rows() if r.get("intent_id") == intent["intent_id"]]
+        with transaction(self.root):
+            rows = self._cached(self.log)
+            if self._history_rows is not rows:
+                index = {}
+                for r in rows:
+                    key = r.get("intent_id")
+                    if isinstance(key, str):
+                        index.setdefault(key, []).append(r)
+                self._history_rows, self._history_index = rows, index
+            key = intent["intent_id"]
+            if not isinstance(key, str):
+                return [r for r in rows if r.get("intent_id") == key]
+            return list(self._history_index.get(key, ()))
 
     def _duplicate(self, intent):
         with transaction(self.root):
@@ -633,7 +666,7 @@ class Submitter:
                 "question_id": intent["question_id"], "payload": intent[f"{operation}_payload"],
                 "started_at": lookup["request_started_at"], "baseline": lookup["request_forecast_baseline"]})
             with transaction(self.root):
-                previous = read_complete(log)
+                previous = self._cached(log)
             if any(r.get("intent_id") == intent["intent_id"] and r.get("request_id") == request_id
                    and r.get("operation") == operation and r.get("lookup_sha256") == digest
                    and r.get("outcome") == "found" for r in previous):

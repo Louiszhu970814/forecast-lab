@@ -1,9 +1,6 @@
 # Forecast Lab launchd 排程說明
 
-目前專案僅使用兩個 macOS LaunchAgent 範本（舊 `line-recovery`、`resolve`、`report` 範本與 `cycle` 後置的 `auto_reaccept` 觀察已於 D150 退役）：
-
-1. **`org.forecast-lab.cycle.plist`**：正式預測排程，每 **60 秒**觸發一次 `launchd/run.sh cycle`（執行 `src/cycle.py --campaign config/cycle_campaign.json --heartbeat`）。
-2. **`org.forecast-lab.telegram.plist`**：Telegram 進度查詢與問答常駐服務（見 [手機工作對話說明](../docs/telegram.md)），與預測排程獨立，不啟動預測或送出流程。
+專案唯一的 macOS LaunchAgent 範本 `org.forecast-lab.cycle.plist` 每 60 秒觸發一次 `launchd/run.sh cycle`，執行 `src/cycle.py --campaign config/cycle_campaign.json --heartbeat`。舊 `line-recovery`、`resolve`、`report` 範本與 `cycle` 後置的 `auto_reaccept` 觀察已於 D150 退役。
 
 ## 週期與搜尋節奏（D139／D149）
 

@@ -679,7 +679,9 @@ def unclosed(log: Path) -> list[str]:
         result = results.get(run_id, {})
         try:
             _check_parents(expected)
-            if Path(row["manifest"]) != expected or expected.is_symlink():
+            recorded = Path(row["manifest"])
+            if (not recorded.is_absolute() or recorded.parts[-4:] != expected.parts[-4:]
+                    or expected.is_symlink()):
                 raise ValueError("manifest path differs")
             events = read_complete(expected)
             closed = bool(events) and events[-1].get("type") == "closed" and \

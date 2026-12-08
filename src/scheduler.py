@@ -25,6 +25,7 @@ import budget as B
 import comment as C
 import escalate as E
 import forecast as F
+import agy_routing as AR
 import numeric as N
 import reconcile as R
 from flab.config import PLAYERS, load_players_enabled, load_quota_policy, load_run_config, load_submit_mode
@@ -188,10 +189,11 @@ class Scheduler:
         def snapshot_wait(row):
             return row.get("outcome") in QUOTA_WAITS or budget_reason(row) in SNAPSHOT_WAIT_REASONS
 
-        if any(r["player"] == "gemini" and snapshot_wait(r) for r in pending) and not self._wait_snapshot_checked:
+        if (AR.active(self.cfg, self.now()) or any(r["player"] == "gemini" and snapshot_wait(r) for r in pending)) and not self._wait_snapshot_checked:
             self._wait_snapshot_checked = True
             try:
                 observed = self.extra("gemini").get("quota_snapshot", F.quota.snapshot)(timeout_s=F.QUOTA_QUERY_S)
+                _, observed, _ = AR.select(self.cfg, self.root, self.now(), observed, self.policy)
                 with transaction(self.root):
                     append_record(self.root / "quota.jsonl", {"type": "quota_snapshot", "when": "reevaluate",
                         "player": "gemini", **F.quota.record_snapshot(observed)})
@@ -226,13 +228,20 @@ class Scheduler:
             if retry and self.now() >= parse_iso(retry):
                 reason = "wait_expired"
             if row["player"] == "gemini" and snapshot_wait(row):
+                if AR.supersedes_quota_wait(self.cfg, self.root, self.now(), row):
+                    reason = "agy_quota_group_changed"
                 for snap in reversed(snapshots):
                     if not snap.get("taken_at"):
                         continue
                     if parse_iso(snap["taken_at"]) <= parse_iso(row["finished_at"]):
                         continue
-                    if not F.quota.fresh(snap, self.now()):
+                    if AR.active(self.cfg, self.now()) and snap.get("quota_group", "gemini") != AR.metadata(self.cfg, self.root, self.now())["quota_group"]:
                         continue
+                    if not F.quota.forecast_snapshot_fresh(snap, self.policy, self.now()):
+                        continue
+                    if F.quota.credits_available(snap, self.policy, self.now()):
+                        reason, snapshot_id = "ai_credits_fallback_available", snap.get("snapshot_id")
+                        break
                     estimate, _ = F.argon_estimate(self.root / "quota.jsonl", self.policy,
                         self.root / "forecasts.jsonl", tier=row["tier"], current=snap)
                     protected_quota = 0
@@ -291,9 +300,10 @@ class Scheduler:
                         if r.get("outcome") == "budget_wait" and r.get("record_id") not in released}
         if self.continuous:
             waiting.update(r["player"] for r in attempts if r.get("quota_retry_at_utc")
-                           and self.now() < parse_iso(r["quota_retry_at_utc"]))
+                           and self.now() < parse_iso(r["quota_retry_at_utc"])
+                           and not AR.supersedes_quota_wait(self.cfg, self.root, self.now(), r))
             waiting.update(p for p in PLAYERS if F.line_stopped(self.root / "line_status.jsonl", p,
-                                                              self.root / "forecasts.jsonl", now=self.now()))
+                                                              self.root / "forecasts.jsonl", now=self.now(), cfg=self.cfg))
         enabled = load_players_enabled()
         sealed = {a["question_id"] for a in aggregates if (self.continuous or a.get("scheduler_campaign_id") == self.campaign["campaign_id"])
                   and a.get("completion_status") == "complete_local"
@@ -402,10 +412,10 @@ class Scheduler:
                         output = {**output, "outcome": "not_admitted"}
                 else:
                     with F.Lock(self.root / f"forecast.{job.player}.lock"):
-                        if stop := F.line_stopped(ctx.line_status_log, job.player, ctx.forecasts_log, now=self.now()):
+                        if stop := F.line_stopped(ctx.line_status_log, job.player, ctx.forecasts_log, now=self.now(), cfg=self.cfg):
                             raise F.LineStop(stop["reason"])
                         for r in read_complete(ctx.forecasts_log):
-                            if r.get("player") == job.player and r.get("quota_retry_at_utc") and self.now() < parse_iso(r["quota_retry_at_utc"]):
+                            if r.get("player") == job.player and r.get("quota_retry_at_utc") and self.now() < parse_iso(r["quota_retry_at_utc"]) and not AR.supersedes_quota_wait(self.cfg, self.root, self.now(), r):
                                 raise F.LineStop("quota_exhausted: fixed backoff active")
                         if reason := F.eligible(job.snapshot, self.cfg, self.now()):
                             raise F.QuestionDone(reason)
@@ -425,10 +435,24 @@ class Scheduler:
             except F.LineStop as exc:
                 result.update(outcome=exc.outcome,
                               reason=str(exc), notify_louis=exc.notify, quota_retry_at_utc=exc.quota_retry_at_utc)
+                if exc.quota_group:
+                    result["quota_group"] = exc.quota_group
                 if exc.notify:
                     with transaction(self.root):
                         append_record(ctx.line_status_log, {"type": "line_stop", "player": job.player,
-                            "run_id": self.run_id, "at": to_iso(self.now()), "reason": str(exc)})
+                            "run_id": self.run_id, "at": to_iso(self.now()), "reason": str(exc),
+                            **({"quota_group": exc.quota_group} if exc.quota_group else {})})
+        if job.player == "gemini" and AR.active(self.cfg, self.now()):
+            meta = AR.metadata(self.cfg, self.root, self.now())
+            started_rows = read_complete(F.starts_log(self.root / "forecasts.jsonl"))
+            actual = next((r for r in reversed(started_rows) if r.get("run_id") == self.run_id
+                           and r.get("question_id") == job.question_id and r.get("tier") == job.tier
+                           and r.get("started_at_utc", "") >= result["started_at"]), None)
+            if actual:
+                meta = {k: actual[k] for k in meta if k in actual}
+            if result.get("quota_group"):
+                meta["quota_group"] = result["quota_group"]
+            result.update(meta)
         # Reconciliation returns its own typed record; keep the scheduler event identity so
         # terminal denials without a forecast are visible on restart as well as in this run.
         result.update(type="scheduler_job_finished", version=VERSION, run_id=self.run_id,
@@ -544,7 +568,7 @@ class Scheduler:
             cache = self._stop_cache = (now, {})
         if player not in cache[1]:
             try:
-                cache[1][player] = F.line_stopped(self.root / "line_status.jsonl", player, self.root / "forecasts.jsonl", now=now)
+                cache[1][player] = F.line_stopped(self.root / "line_status.jsonl", player, self.root / "forecasts.jsonl", now=now, cfg=self.cfg)
             except (KeyError, TypeError, ValueError):
                 cache[1][player] = None  # unreadable history is not a wait; other wait evidence still applies
         return cache[1][player]
@@ -571,7 +595,10 @@ class Scheduler:
         released = {r["wait_id"] for r in rows if r.get("type") == "scheduler_wait_reevaluated"}
         until = []
         if stop := self._line_stop(player, now):
-            until.append(stop.get("until"))
+            value = stop.get("until")
+            if str(stop.get("reason", "")).startswith("quota"):
+                value = AR.quota_wait_until(self.cfg, self.root, now, stop, value)
+            until.append(value)
         resumed = F.latest_resume(self.root / "line_status.jsonl", player)
         player_attempts = [r for r in attempts if r.get("player") == player]
         last_att = player_attempts[-1] if player_attempts else {}
@@ -582,21 +609,25 @@ class Scheduler:
         latest = next((r for r in reversed(rows) if r.get("type") == "scheduler_job_finished"
                        and (r.get("question_id"), r.get("player"), r.get("tier")) == (qid, player, tier)
                        and (not self.continuous or r.get("question_snapshot_id") == sid)), {})
-        if last_att.get("quota_retry_at_utc") and (resumed is None or last_att_at is None or last_att_at > resumed) \
+        if last_att.get("quota_retry_at_utc") and not AR.supersedes_quota_wait(self.cfg, self.root, now, last_att) and (resumed is None or last_att_at is None or last_att_at > resumed) \
                 and not (last_job.get("outcome") not in QUOTA_WAITS and last_job_at is not None
                          and last_att_at is not None and last_job_at > last_att_at):
-            until.append(last_att["quota_retry_at_utc"])
+            until.append(AR.quota_wait_until(self.cfg, self.root, now, last_att, last_att["quota_retry_at_utc"]))
         superseded_by_attempt = (
             bool(last_att) and not last_att.get("quota_retry_at_utc")
             and ((last_job_at is not None and last_att_at is not None and last_att_at > last_job_at)
                  or (last_job_at is None and last_att.get("question_id") == qid
                      and (not self.continuous or last_att.get("question_snapshot_id") == sid)))
         )
-        if last_job.get("outcome") in QUOTA_WAITS and last_job.get("record_id") not in released \
+        if last_job.get("outcome") in QUOTA_WAITS and last_job.get("record_id") not in released and not AR.supersedes_quota_wait(self.cfg, self.root, now, last_job) \
                 and (resumed is None or last_job_at is None or last_job_at > resumed) and not superseded_by_attempt:
-            until.append(last_job.get("quota_retry_at_utc"))
+            until.append(AR.quota_wait_until(self.cfg, self.root, now, last_job, last_job.get("quota_retry_at_utc")))
         if latest.get("outcome") == "budget_wait" and latest.get("record_id") not in released:
-            until.append(latest.get("reevaluate_after"))
+            value = latest.get("reevaluate_after")
+            cause = latest.get("budget_reason") or str(latest.get("reason", "")).removeprefix("budget admission denied: ").removeprefix("budget_skipped: ")
+            if cause in SNAPSHOT_WAIT_REASONS:
+                value = AR.quota_wait_until(self.cfg, self.root, now, latest, value)
+            until.append(value)
         run_latest = next((r for r in reversed(rows) if r.get("type") == "scheduler_job_finished"
                            and r.get("run_id") == self.run_id and (r.get("player"), r.get("tier")) == (player, tier)
                            and (not self.continuous or r.get("question_snapshot_id") == self.snapshot_ids.get(r.get("question_id")))), {})
@@ -639,6 +670,8 @@ class Scheduler:
         if not self.continuous:
             return None
         deadlines = self._pending_deadlines(snapshots)
+        if AR.fallback_active(self.cfg, self.root, self.now()):
+            deadlines.append(parse_iso(AR.RESTORE))
         return min([60.0, *(max(0.0, (d - self.now()).total_seconds()) for d in deadlines if d is not None)])
 
     def run(self, *, max_jobs=180, lock_held=False, paused_players=()) -> dict:
@@ -659,6 +692,13 @@ class Scheduler:
                     if self.continuous and not active and self.handoff_deadline is not None and self.now() >= self.handoff_deadline:
                         self.handoff = True
                         break
+                    # A provider-specific quota pause expires when D157 changes provider.
+                    # Keep budget/token/unknown/safety pauses intact.
+                    for player in tuple(paused):
+                        outcome = next((r for r in reversed(results) if r.get("player") == player), {})
+                        cause = str(outcome.get("reason") or "")
+                        if (outcome.get("outcome") in QUOTA_WAITS or cause.startswith("quota_exhausted")) and AR.supersedes_quota_wait(self.cfg, self.root, self.now(), outcome):
+                            paused.discard(player)
                     snapshots = self.provider()
                     if self.continuous:
                         self.finalize(snapshots)
@@ -677,6 +717,8 @@ class Scheduler:
                                 self.handoff = True
                                 break
                             delay = idle_delay(self.now(), deadlines, self.handoff_deadline)
+                            if delay is not None and AR.fallback_active(self.cfg, self.root, self.now()):
+                                delay = min(delay, max(0.0, (parse_iso(AR.RESTORE) - self.now()).total_seconds()))
                             if delay is not None:
                                 self.sleep(delay)
                                 continue

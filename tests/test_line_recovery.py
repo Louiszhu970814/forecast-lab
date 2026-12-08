@@ -222,7 +222,7 @@ def test_recovery_retry_reaches_real_start_journal_once(fixture,monkeypatch):
     from test_forecast import FakeAdapter, SNAP, _good, _qsnap, POLICY
     from flab.config import load_run_config
     f=fixture;cfg=load_run_config();enable(f,monkeypatch)
-    f.row.update(tier=1,question_type='binary',requested_model_id='gemini-4-carbon-medium',requested_effort='medium');f.save_ledgers()
+    f.row.update(tier=1,question_type='binary',requested_model_id=F.load_run_config()['players']['gemini']['tier1']['model'],requested_effort=F.load_run_config()['players']['gemini']['tier1']['effort']);f.save_ledgers()
     result=R.recover(f.root,now=lambda:NOW,capture_fn=f.capture)
     assert result['retry_granted']
     snapshots=iter([replace(_qsnap(.9),taken_at=to_iso(NOW)),replace(_qsnap(.89),taken_at=to_iso(NOW))])
@@ -418,7 +418,7 @@ def test_recovery_grant_is_selected_and_budgeted_by_real_scheduler(fixture, monk
     from test_scheduler import campaign
     from test_forecast import FakeAdapter, SNAP, _good, _qsnap
     f=fixture;enable(f,monkeypatch)
-    f.row.update(tier=1,question_type='binary',requested_model_id='gemini-4-carbon-medium',requested_effort='medium');f.save_ledgers()
+    f.row.update(tier=1,question_type='binary',requested_model_id=F.load_run_config()['players']['gemini']['tier1']['model'],requested_effort=F.load_run_config()['players']['gemini']['tier1']['effort']);f.save_ledgers()
     result=R.recover(f.root,now=lambda:NOW,capture_fn=f.capture)
     cfg=campaign(1);cfg['questions']=[{'question_id':123,'ground':'bot_testing_area','priority':'main'}]
     cfg['budget_window_end']=to_iso(NOW+timedelta(days=1))
@@ -491,7 +491,7 @@ def test_environment_drift_after_admission_releases_reservation_without_start(fi
     from test_forecast import FakeAdapter,SNAP,_qsnap,POLICY
     from flab.config import load_run_config
     f=fixture;enable(f,monkeypatch);cfg=load_run_config()
-    f.row.update(tier=1,question_type='binary',requested_model_id='gemini-4-carbon-medium',requested_effort='medium');f.save_ledgers()
+    f.row.update(tier=1,question_type='binary',requested_model_id=F.load_run_config()['players']['gemini']['tier1']['model'],requested_effort=F.load_run_config()['players']['gemini']['tier1']['effort']);f.save_ledgers()
     R.recover(f.root,now=lambda:NOW,capture_fn=f.capture)
     adapter=FakeAdapter([]);work=f.project.parent/'empty';work.mkdir();admissions=[];released=[]
     def reserve(kind,aid):

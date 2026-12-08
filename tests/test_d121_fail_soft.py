@@ -17,7 +17,6 @@ import scheduler as S
 from flab import fail_soft as FS, orphan
 from flab.config import load_quota_policy, load_run_config
 from flab.jsonl import append_record, read_records
-from flab.team_runner import answer_question
 from flab.timeutil import to_iso
 from test_budget import attempt, ledger, reserve, snapshot
 from test_forecast import NOW, SNAP, _good, _qsnap, env
@@ -283,21 +282,6 @@ def test_baseline_line_scope_and_shared_instructions(tmp_path):
     assert baseline.blockers(snap, player="gemini")
 
 
-def test_tg_answer_does_not_acquire_forecast_locks(tmp_path, monkeypatch):
-    import flab.team_runner as team
-    import tempfile
-    @contextmanager
-    def forbidden(*args):
-        raise AssertionError("Q&A acquired a forecast lock")
-        yield
-    monkeypatch.setattr(team, "idle_locks", forbidden)
-    monkeypatch.setattr(team, "prepare", lambda *args: ["fake"])
-    monkeypatch.setattr(team, "execute", lambda *args, **kw: "{}")
-    monkeypatch.setattr(team, "parse_answer", lambda *args: "synthetic")
-    # Temp directory and fake project are siblings within the permitted work copy.
-    assert answer_question(tmp_path/"project", "claude", "synthetic", {}, None)=="synthetic"
-
-
 def test_new_budget_wait_releases_with_snapshot_legacy_terminal_is_preserved(tmp_path):
     s = S.Scheduler(tmp_path, campaign(1), snapshots=lambda: {}, now=lambda: NOW,
                     acceptance_log=tmp_path/"acceptance.jsonl")
@@ -317,6 +301,9 @@ def test_new_budget_wait_releases_with_snapshot_legacy_terminal_is_preserved(tmp
 
 @pytest.mark.parametrize("credits", [0, 5])
 def test_quota_refresh_occurs_before_budget_transaction_and_rechecks_credits(ledger, monkeypatch, credits):
+    # D121 legacy billing policy; D153 paid fallback is tested separately.
+    ledger.policy["version"] = "quota_policy_v5"
+    ledger.policy["players"]["gemini"].update(credits_must_be_zero=True, ai_credits_fallback=False)
     from test_forecast import FakeAdapter
     current = [NOW]
     queries = []

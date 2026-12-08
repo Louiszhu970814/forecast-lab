@@ -705,6 +705,9 @@ def _run(adapter: Any, player: str, profile: str, prompt: str, workdir: Path, ra
     call_id = new_id("acccall")
     if player == "gemini":
         before = quota.snapshot(timeout_s=30)
+        # Bind Neon to subscription buckets. A positive balance alone cannot fund this call.
+        if req.model.startswith("gemini-4-neon-"):
+            before = quota.for_model(before, req.model, allow_ai_credits=False)
         reason, admission = quota.manual_admission(before, load_quota_policy(), model=model_cfg["model"],
                                                    history_root=ACCEPTANCE_LOG.parent, tier=tier)
         if reason:
@@ -969,10 +972,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--players", default="claude,gemini,gpt")
     ap.add_argument("--production", action="store_true", help="use production models for the selected tier (manual acceptance)")
     ap.add_argument("--tier", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--run-id-prefix", default="accrun", help="label the run in the acceptance ledger")
     args = ap.parse_args(argv)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_]{0,63}", args.run_id_prefix):
+        ap.error("invalid run ID prefix")
     if args.tier == 2 and not args.production:
         ap.error("--tier 2 requires --production")
-    run_id = new_id("accrun")
+    run_id = new_id(args.run_id_prefix)
     ok = True
     for player in [p.strip() for p in args.players.split(",") if p.strip()]:
         try:

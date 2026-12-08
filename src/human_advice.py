@@ -34,7 +34,7 @@ from poll_questions import (poll, TournamentIndex, snapshots_from_post, is_synce
                             record_snapshots, latest_snapshots)
 from question_types import is_supported
 
-VERSION = 'advisory_v2'
+VERSION = 'advisory_v3'
 
 
 def configuration(project=PROJECT_ROOT):
@@ -166,7 +166,31 @@ def register_admission(shared,b,root,request,protected,*,spec,snap):
         return decision
 
 
-def run(root, post_id, question_id, tournament_id, *, update_reason=None, project=PROJECT_ROOT):
+def missing_players(root, shared, spec, *, reason):
+    """D156 manual completion: only a model with no admitted or started call may join."""
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('explicit completion reason required')
+    previous = read_complete(root/'runs.jsonl')
+    if not previous or previous[-1].get('question_id') != spec['question_id']:
+        raise ValueError('completed prior batch required')
+    admitted, finished = usage(shared)
+    if set(admitted) != set(finished):
+        raise ValueError('unresolved advisory attempt; recover first')
+    players = []
+    for player in A.PLAYERS:
+        prior = [r for r in admitted.values() if r['question_id'] == spec['question_id']
+                 and r['player'] == player]
+        if (player in previous[-1].get('missing_players', []) and not prior
+                and not read_complete(root/player/'forecast_attempt_starts.jsonl')
+                and not read_complete(root/player/'forecasts.jsonl')):
+            players.append(player)
+    if not players:
+        raise ValueError('no unstarted missing model; existing calls cannot be repeated')
+    return players
+
+
+def run(root, post_id, question_id, tournament_id, *, update_reason=None,
+        complete_missing=False, project=PROJECT_ROOT):
     root=A.batch_path(root,project);shared=project/'data'
     if tournament_id not in {e['id'] for e in configuration(project)['tournaments']}:
         raise ValueError('human tournament is not configured')
@@ -176,7 +200,7 @@ def run(root, post_id, question_id, tournament_id, *, update_reason=None, projec
     with ExitStack() as locks:
         A.lock_all(shared,locks)
         campaign=json.loads((project/'config/cycle_campaign.json').read_text())
-        cfg,policy=load_run_config(),load_quota_policy()
+        cfg,policy=load_run_config(project/'config'),load_quota_policy(project/'config')
         if hash_obj(cfg)!=campaign['run_config_sha256'] or hash_obj(policy)!=campaign['quota_policy_sha256']:
             raise ValueError('fixed configuration mismatch')
         if not parse_iso(campaign['budget_window_start'])<=utc_now()<parse_iso(campaign['budget_window_end']):
@@ -184,36 +208,62 @@ def run(root, post_id, question_id, tournament_id, *, update_reason=None, projec
         H.accounting_start(shared,campaign)
         admitted,finished=usage(shared)
         if set(admitted)!=set(finished):raise ValueError('unresolved advisory attempt; recover first')
-        if any(r['question_id']==question_id for r in admitted.values()) and not update_reason:
+        existing = read_complete(root/'requests.jsonl')
+        old_snapshot = None
+        previous_aggregate = None
+        players = list(A.PLAYERS)
+        if complete_missing:
+            if len(existing) != 1 or any(existing[0].get(k) != v for k,v in
+                    (('post_id',post_id),('question_id',question_id),('tournament_id',tournament_id))):
+                raise ValueError('completion requires the exact original request')
+            spec = existing[0]
+            players = missing_players(root,shared,spec,reason=update_reason)
+            old_snapshot = latest_snapshots(root/'questions.jsonl').get(question_id)
+            if old_snapshot is None:
+                raise ValueError('original question snapshot required')
+            aggregates = read_complete(root/'aggregates.jsonl')
+            if not aggregates or aggregates[-1].get('question_id') != question_id:
+                raise ValueError('original aggregate required')
+            previous_aggregate = aggregates[-1]
+        elif any(r['question_id']==question_id for r in admitted.values()) and not update_reason:
             raise ValueError('already researched; explicit update reason required')
-        if read_complete(root/'requests.jsonl'):raise ValueError('batch already used; create an explicit new request')
+        if existing and not complete_missing:raise ValueError('batch already used; create an explicit new request')
         starts=read_complete(shared/'forecast_attempt_starts.jsonl')
         done={r['attempt_id'] for r in read_complete(shared/'forecasts.jsonl')}
         if any(r['attempt_id'] not in done for r in starts):raise ValueError('unresolved bot attempt')
         if (project/'config/STOP_SUBMIT').exists():raise ValueError('project stopped')
-        adapters={p:importlib.import_module('adapters.'+p) for p in A.PLAYERS}
-        pfs={p:F.preflight(p,cfg=cfg,adapter=adapters[p],continuous=True) for p in A.PLAYERS}
+        adapters={p:importlib.import_module('adapters.'+p) for p in players}
+        pfs={p:F.preflight(p,cfg=cfg,adapter=adapters[p],continuous=True) for p in players}
         if any(not pf.ok for pf in pfs.values()):
             return {'status':'preflight_blocked','players':{p:pf.summary() for p,pf in pfs.items()}}
-        for p in A.PLAYERS:
+        for p in players:
             if F.line_stopped(shared/'line_status.jsonl',p,shared/'forecasts.jsonl',now=utc_now()) or \
                     F.leak_count(shared/'forecasts.jsonl',p,utc_now(),resumed_at=F.latest_resume(shared/'line_status.jsonl',p))>=F.LEAK_STOP_COUNT:
                 raise ValueError('production line stopped')
         for row in read_complete(shared/'forecasts.jsonl'):
-            if row.get('error_type')=='quota_exhausted':
+            if row.get('player') in players and row.get('error_type')=='quota_exhausted':
                 until=row.get('quota_retry_at_utc') or to_iso(parse_iso(row['finished_at_utc'])+timedelta(seconds=F.QUOTA_BACKOFF_S))
                 if utc_now()<parse_iso(until):raise ValueError('production quota backoff active')
         client=MetaculusClient(get_secret('METACULUS_TOKEN',project/'.env'))
         index,records=exclusion_index(client,root,campaign,project=project)
         bot_priority(shared,records,now=utc_now(),horizon_s=cfg['timeouts_s']['tier1']+120)
         snap=safe_snapshot(client.get_post(post_id),question_id,tournament_id,index,now=utc_now(),cfg=cfg)
+        if old_snapshot and any(snap.get(k) != old_snapshot.get(k) for k in
+                ('content_hash','scheduled_close_time','question_type')):
+            raise ValueError('question changed; cannot combine with old forecasts')
         record_snapshots([snap],log=root/'questions.jsonl')
         snap=latest_snapshots(root/'questions.jsonl')[question_id]
         V.question_schema(snap)
-        spec={'type':'human_request','version':VERSION,'request_id':new_id('human_request'),'at':to_iso(utc_now()),
-              'post_id':post_id,'question_id':question_id,'tournament_id':tournament_id,'update_reason':update_reason,
-              'max_initial_calls':3,'automatic_retries':0,'automatic_submissions':0}
-        append_record(root/'requests.jsonl',spec)
+        if complete_missing:
+            append_record(root/'completion_requests.jsonl',{'type':'human_completion_request','version':VERSION,
+                'at':to_iso(utc_now()),'request_id':spec['request_id'],'reason':update_reason,
+                'players':players,'previous_aggregate_id':previous_aggregate['record_id'],
+                'automatic_retries':0,'automatic_submissions':0})
+        else:
+            spec={'type':'human_request','version':VERSION,'request_id':new_id('human_request'),'at':to_iso(utc_now()),
+                  'post_id':post_id,'question_id':question_id,'tournament_id':tournament_id,'update_reason':update_reason,
+                  'max_initial_calls':3,'automatic_retries':0,'automatic_submissions':0}
+            append_record(root/'requests.jsonl',spec)
         def admission(shared,b,line_root,request,protected):
             return register_admission(shared,b,line_root,request,protected,spec=spec,snap=snap)
         read_lock=threading.Lock()
@@ -224,10 +274,10 @@ def run(root, post_id, question_id, tournament_id, *, update_reason=None, projec
                 current=safe_snapshot(client.get_post(post_id),question_id,tournament_id,index,now=utc_now(),cfg=cfg)
             if current['content_hash']!=snap['content_hash'] or current['scheduled_close_time']!=snap['scheduled_close_time']:
                 raise F.QuestionDone('human question revised')
-        for p in A.PLAYERS:(root/p).mkdir(mode=0o700,exist_ok=True)
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        for p in players:(root/p).mkdir(mode=0o700,exist_ok=True)
+        with ThreadPoolExecutor(max_workers=len(players)) as pool:
             fs=[pool.submit(A.run_line,p,snap,root/p,shared,campaign,cfg,policy,pfs[p],adapters[p],
-                            admission=admission,recheck=recheck) for p in A.PLAYERS]
+                            admission=admission,recheck=recheck) for p in players]
             outcomes=[f.result() for f in fs]
         result=aggregate.build_aggregate(snap,[r for p in A.PLAYERS for r in read_complete(root/p/'forecasts.jsonl')],
                     audit_events=[r for p in A.PLAYERS for r in read_complete(root/p/'audits.jsonl')])
@@ -246,11 +296,13 @@ def main():
     research=sub.add_parser('research');research.add_argument('--batch',type=Path,required=True)
     for field in ('post','question','tournament'):research.add_argument('--'+field,type=int,required=True)
     research.add_argument('--update-reason')
+    research.add_argument('--complete-missing',action='store_true')
     args=ap.parse_args()
     if args.command=='list':
         root=PROJECT_ROOT/'data/advisory/inventory';root.mkdir(parents=True,exist_ok=True)
         result=inventory(MetaculusClient(get_secret('METACULUS_TOKEN',PROJECT_ROOT/'.env')),root,top=args.top)
-    else:result=run(args.batch,args.post,args.question,args.tournament,update_reason=args.update_reason)
+    else:result=run(args.batch,args.post,args.question,args.tournament,update_reason=args.update_reason,
+                    complete_missing=args.complete_missing)
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 if __name__=='__main__':main()

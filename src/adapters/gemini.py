@@ -82,6 +82,11 @@ FORMAT_REPAIR_DENY_PERMISSIONS: tuple[str, ...] = (*COMMON_DENY, "read_url(*)", 
 # Mapping from CLI model IDs (from `agy models`) to human-readable backend labels
 # logged in `agy_cli.log` via `Propagating selected model override to backend: label="..."`.
 MODEL_LABELS: dict[str, str] = {
+    "gemini-pro-orchestrator": "Orchestrator (Carbon)",
+    "gemini-4-neon-low": "Gemini 4 Neon (Low)",
+    "gemini-4-neon-medium": "Gemini 4 Neon (Medium)",
+    "gemini-4-neon-high": "Gemini 4 Neon (High)",
+    "gemini-4-neon-xhigh": "Gemini 4 Neon (XHigh)",
     "gemini-4-carbon-medium": "Gemini 4 Carbon (Medium)",
     "gemini-4-carbon-high": "Gemini 4 Carbon (High)",
     "gemini-4-carbon-low": "Gemini 4 Carbon (Low)",
@@ -213,12 +218,12 @@ def read_deny_rules(keep: Path, listdir: Callable[[Path], list[str]] = lambda p:
     return rules
 
 
-def build_settings(profile: str, *, keep: Path | None = None) -> dict[str, Any]:
+def build_settings(profile: str, *, keep: Path | None = None, allow_ai_credits: bool = False) -> dict[str, Any]:
     """Build the ``--settings`` JSON object for the requested execution profile."""
     if profile in ("tier1", "tier2", "acceptance"):
         return {
             "agentMode": "",
-            "useG1Credits": False,
+            "useG1Credits": allow_ai_credits if profile != "acceptance" else False,
             "permissions": {
                 "allow": list(TIER1_ALLOW_PERMISSIONS),
                 "deny": [*TIER1_DENY_PERMISSIONS, *read_deny_rules(keep or brain_dir())],
@@ -227,7 +232,7 @@ def build_settings(profile: str, *, keep: Path | None = None) -> dict[str, Any]:
     if profile == "format_repair":
         return {
             "agentMode": "",
-            "useG1Credits": False,
+            "useG1Credits": allow_ai_credits if profile != "acceptance" else False,
             "permissions": {"allow": [], "deny": list(FORMAT_REPAIR_DENY_PERMISSIONS)},
         }
     raise ValueError(f"unknown profile: {profile!r}")
@@ -242,7 +247,7 @@ def build_argv(
     if req.player != "gemini":
         raise ValueError(f"gemini adapter cannot build argv for player={req.player!r}")
 
-    settings_json = json.dumps(build_settings(req.profile), separators=(",", ":"))
+    settings_json = json.dumps(build_settings(req.profile, allow_ai_credits=req.allow_ai_credits), separators=(",", ":"))
     argv: list[str] = [
         "agy",
         "-p",
@@ -251,8 +256,7 @@ def build_argv(
         agent_name(req.profile, subagents_enabled),
         "--model",
         req.model,
-        "--effort",
-        req.effort,
+        *([] if req.model == "gemini-pro-orchestrator" else ["--effort", req.effort]),
         "--output-format",
         "stream-json",
         "--json-schema",

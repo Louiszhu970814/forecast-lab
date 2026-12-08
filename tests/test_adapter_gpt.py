@@ -323,3 +323,12 @@ def test_error_or_denied_views_are_not_opens(req):
     assert states[('https://metaculus.com/', 'tool_result')] == 'blocked'
     assert states[('https://www.metaculus.com/z/', 'search_result')] == 'unknown'
     assert result.audit_flags == ['suspected_leak']
+
+
+def test_astra_62_forecast_excludes_experimental_tools_without_mutating_catalog():
+    entry = {'slug': 'gpt-6.2-astra', 'experimental_supported_tools': ['send_message_to_user_async']}
+    previous = {'slug': 'gpt-6-astra', 'experimental_supported_tools': ['clock']}
+    restricted = gpt.restricted_catalog({'models': [entry, previous]}, entry['slug'])
+    assert restricted['models'][0]['experimental_supported_tools'] == []
+    assert restricted['models'][1] == previous
+    assert entry['experimental_supported_tools'] == ['send_message_to_user_async']

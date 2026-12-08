@@ -51,6 +51,12 @@ class _Plain(HTMLParser):
             self.parts.append(data)
 
 
+
+def player_label(attempt):
+    if attempt.get("agy_route") == "opus_fallback" and attempt.get("requested_model_id") == "claude-opus-5-5-high":
+        return "Gemini slot (Claude Opus 5.5 High via agy)"
+    return LABELS[attempt["player"]]
+
 def safe_url(value: Any) -> str | None:
     if not isinstance(value, str) or any(c.isspace() or unicodedata.category(c).startswith("C") for c in value):
         return None
@@ -144,7 +150,7 @@ def _fallback(snapshot: dict, aggregate: dict, attempts: list[dict], view, *, no
     for r in inputs:
         flags = ", ".join(f for f in r["effective_audit_flags"] if f in A.EXCLUDED) or "none"
         explanations.append((
-            f"{LABELS[r['player']]} (tier {r['tier']}, held back: {flags}): " + _probability(r, snapshot),
+            f"{player_label(r)} (tier {r['tier']}, held back: {flags}): " + _probability(r, snapshot),
             plain(r.get("reasoning_summary")),
             plain(r.get("change_reason")) if r.get("tier") == 2 else None,
         ))
@@ -215,7 +221,7 @@ def build(snapshot: dict, aggregate: dict, records: list[dict], audit_events: li
         header.insert(0, f"Question {snapshot['question_id']}: {plain(snapshot['title'])}")
     explanations, details, markets, sources = [], [], [], []
     for r in selected:
-        label = LABELS[r["player"]]
+        label = player_label(r)
         reason, change = plain(r.get("reasoning_summary")), plain(r.get("change_reason"))
         if not reason or (r["tier"] == 2 and not change):
             raise CommentError("adopted answer is missing its required explanation")

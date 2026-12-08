@@ -1,17 +1,17 @@
 # Forecast Lab 計畫書
 
-> 版本：v1.106（v1.0 凍結後的修訂，見 §16；D152 第 1／2 層預測逾時皆放寬為 1800 秒：`run_config_v5`、`d152_forecast_timeouts_20261113` 設定接續；D151 Gemini 預測線升級為 Gemini 4 Carbon：第 1 層 `gemini-4-carbon-medium`、第 2 層 `gemini-4-carbon-high`、`run_config_v4`、`budget_handoff_v4`；D150 清理過時背景服務／中間退件／作廢提案與 PLAN 正文同步；D149 不停線、截止前必送與 live 窗口自動續期）
+> 版本：v1.116（D162 移除 Telegram 工作對話與週期監看工具，修正專案搬移後的 autoload 結案判定；D161 送出程式帳冊快取 `submit_v13`，修正送出步驟逾時；D160 機器人預測採 Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；D159 二元題整合規則離線回測事先登記；D158 GPT 預測升級為 GPT-6.2 Astra；D157 Gemini Carbon／agy Opus High 有界備援與定時恢復；D156 Gemini credits 准入與人類賽缺線補全；D155 GPT 每週嘗試上限提高至 200；D154 Claude 每週嘗試上限提高至 200；D153 Gemini AI credits 訂閱耗盡備援；v1.0 凍結後的修訂，見 §16；D152 第 1／2 層預測逾時皆放寬為 1800 秒：`run_config_v5`、`d152_forecast_timeouts_20261113` 設定接續；D151 Gemini 預測線升級為 Gemini 4 Carbon：第 1 層 `gemini-4-carbon-medium`、第 2 層 `gemini-4-carbon-high`、`run_config_v4`、`budget_handoff_v4`；D150 清理過時背景服務／中間退件／作廢提案與 PLAN 正文同步；D149 不停線、截止前必送與 live 窗口自動續期）
 > 初稿：Claude
-> 本回合整合者：Gemini（agy，D151 Gemini 4 Carbon 模型升級與窗口接續；D150 文件與過時背景機制清理）；Claude → agy（Claude Opus 5.5 → Gemini 4 Argon）接續（D149 不停線與截止前必送）；歷史交接見 `docs/tasks/HANDOFF.md`。
+> 本回合整合者：Claude（依 Louis 的 D162 決定；GPT（Codex）實作、Claude 審查）；D161 由 Claude 整合；歷史交接見 `docs/tasks/HANDOFF.md`。
 > 審查者：Gemini（agy）、GPT（Codex）、Louis、女友
-> 最後更新：2026-11-12（台北；操作時間以 UTC 記錄）
-> 狀態：正式參賽運轉中（`submit_mode = "live"`，機器人帳號 `311763`）。已啟用白名單場地為 FutureEval 2026 秋季主賽（`33121`，D137）、MiniBench 系列（D117／D118）與 Market Pulse 26Q4（`33131`，D139），支援是非、多選、數值與離散四種題型（M5，D122／D123），並提供 Metaculus Cup 2026 秋季人類賽手動輔助入口（`33108`，D132／D139／D142）。排程僅保留 `org.forecast-lab.cycle`（60 秒 heartbeat ＋ 30 分鐘新題搜尋 `discovery_v1`）與 `org.forecast-lab.telegram`（手機唯讀進度與目前事項問答，D148）；依 D149 已拔除永久停線規則（`PERSISTENT_STOPS = False`：前檢只剩手設開關擋線、只認限時等待、超過 15 分鐘不等缺線），新增截止前必送保底 `deadline_fallback_v1`（至少一個模型有完整非洩漏預測答案即送出）與 7 天 `live` 窗口到期自動續期 `live_window_renewal_v1`；D150 已退役無效的 `line-recovery` 背景服務與 `auto_reaccept` 週期尾端呼叫；D151 已將 Gemini 預測線升級為 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（`run_config_v4`），並以 `budget_handoff_v4` 接續現行窗口為 `d151_gemini_carbon_20261112`（保留 `2026-11-10T04:00:00Z` 計數起點至 `2026-11-17T04:00:00Z` 到期自動續期）。完整演進沿革見 §15「決策紀錄」、§16「變更紀錄」與 `docs/tasks/HANDOFF.md`（v1.0 於 2026-10-31 經 Louis 核准凍結，D54）。
+> 最後更新：2026-12-08（台北；操作時間以 UTC 記錄）
+> 狀態：D160 候選設定為 run_config_v8：Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；格式修復沿用該次模型與強度。主持人須完成兩線兩層的實機驗收後持鎖套用，套用紀錄以本案 operations manifest 為準。D157 有界 Opus 備援已到原定恢復時間。D156 以 `quota_policy_v9`／`budget_handoff_v8` 區分 credits 觀測時效與訂閱重置時間；人類研究可手動補上尚未准入／呼叫的缺線（`advisory_v3`），Gemini 英文留言可使用既有 credits 並單獨計入共用用量（`advisory_editing_v1`）。實際套用與研究結果見 `docs/tasks/D156-ADVISORY-CREDITS.md`。D155 已將 GPT 每週嘗試上限提高為 200（三線各 200），`quota_policy_v8`／`budget_handoff_v7` 保留已用次數及正常週界；現行窗口以 `config/cycle_campaign.json` 為準。D153 已開放 Gemini 訂閱耗盡後的 AI credits 備援（`quota_policy_v6`），當時接續窗口 `d153_ai_credits_20261117` 保留 `2026-11-10T04:00Z` 計數起點與 `2026-11-17T04:00Z` 自動續期邊界。正式參賽已獲核准（`submit_mode = "live"`，機器人帳號 `311763`）。已啟用白名單場地為 FutureEval 2026 秋季主賽（`33121`，D137）、MiniBench 系列（D117／D118）與 Market Pulse 26Q4（`33131`，D139），支援是非、多選、數值與離散四種題型（M5，D122／D123），並提供 Metaculus Cup 2026 秋季人類賽手動輔助入口（`33108`，D132／D139／D142）。排程僅保留 `org.forecast-lab.cycle`（60 秒 heartbeat ＋ 30 分鐘新題搜尋 `discovery_v1`）；依 D149 已拔除永久停線規則（`PERSISTENT_STOPS = False`：前檢只剩手設開關擋線、只認限時等待、超過 15 分鐘不等缺線），新增截止前必送保底 `deadline_fallback_v1`（至少一個模型有完整非洩漏預測答案即送出）與 7 天 `live` 窗口到期自動續期 `live_window_renewal_v1`；D150 已退役無效的 `line-recovery` 背景服務與 `auto_reaccept` 週期尾端呼叫；D151 已將 Gemini 預測線升級為 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（`run_config_v4`），並以 `budget_handoff_v4` 接續當時窗口為 `d151_gemini_carbon_20261112`（保留 `2026-11-10T04:00:00Z` 計數起點至 `2026-11-17T04:00:00Z` 到期自動續期）。完整演進沿革見 §15「決策紀錄」、§16「變更紀錄」與 `docs/tasks/HANDOFF.md`（v1.0 於 2026-10-31 經 Louis 核准凍結，D54）。
 
 ---
 
 ## 0. 一句話目標
 
-以 Claude、Gemini、GPT 三個模型組成一支預測隊伍，參加 Metaculus 的機器人預測賽（FutureEval 主賽、MiniBench 與 Market Pulse 26Q4）。三個模型先各自獨立研究並給出預測，再由程式整合成一個預測送出，目標是在三家訂閱額度內把比賽分數衝到最高（D31、D137、D139）。機器人賽用剩的額度，可以為 Louis 參加的人類賽（Metaculus Cup）提供參考預測（D32、D76）。本專案不下注、不交易（硬性規則 1）。
+以 Claude、Gemini、GPT 三個模型組成一支預測隊伍，參加 Metaculus 的機器人預測賽（FutureEval 主賽、MiniBench 與 Market Pulse 26Q4）。三個模型先各自獨立研究並給出預測，再由程式整合成一個預測送出，目標是優先運用三家訂閱額度把比賽分數衝到最高（D31、D137、D139），Gemini 訂閱耗盡時可使用 Louis 授權的既有 AI credits 備援（D153）。機器人賽用剩的額度，可以為 Louis 參加的人類賽（Metaculus Cup）提供參考預測（D32、D76）。本專案不下注、不交易（硬性規則 1）。
 
 ---
 
@@ -40,7 +40,7 @@
 ### 1.3 非目標（本版不做）
 
 - 不下注、不交易、不連接錢包（硬性規則 1）。
-- 不使用 API 計費：三條線都使用訂閱方案的官方 CLI（D35）。Metaculus 提供的 LLM 額度本版不申請；免費的 AskNews 新聞搜尋列為日後候選（§12 V19）。
+- 不使用 API 計費：三條線都使用訂閱方案的官方 CLI（D35）；D153 另授權 Gemini 預測於訂閱額度耗盡時透過官方 agy 使用既有 AI credits，作為備援，不自動購買或儲值。Metaculus 提供的 LLM 額度本版不申請；免費的 AskNews 新聞搜尋列為日後候選（§12 V19）。
 - 不使用社群預測（D50）。
 - 試驗期不在比賽題目上作答（§3.6，D45）。
 - 機器人賽的預測不經人類逐題介入（§3.6）。
@@ -150,7 +150,7 @@
 ### 3.4 分層算力與每題流程（D36、D37）
 
 1. **抓題**（§3.2），並計算該題的截止時間（§3.5）。
-2. **第 1 層：獨立初估**。三條線平行執行，彼此看不到答案（D36）；推理強度為 `medium`，不開子代理。
+2. **第 1 層：獨立初估**。三條線平行執行，彼此看不到答案（D36）；Claude、Gemini、GPT 的推理強度依序為 `medium`、`high`、`xhigh`（D160），不開子代理。
 3. 驗證輸出並完成稽核（§3.3、§7.5）；無效時依 §7.5 處理。
 4. **第 1 層整合**（§4.2）。結果先保存在本地，不立即送出（D44）。
 5. **升級判斷**：符合任一條件，該題就進入第 2 層的候選佇列。進入佇列不保證三條線都會執行，依 §9 的預算與時間決定。
@@ -169,7 +169,7 @@
    - 輸入：題目，以及第 1 層通過稽核的合格答案的匿名摘要（機率、推理摘要、關鍵因素、來源與 `market_refs`），以 A、B、C 標示，順序隨機（D48）。缺線時只用現有的摘要，不要求湊齊三份。
    - 保存所有輸入的 attempt ID、匿名排列，以及子代理的來源關係。
    - 指示：找出分歧的關鍵，並針對它研究。
-   - 推理強度為 `high`。子代理要等該線通過 §7.6 的子代理驗收才開放（目前三線皆固定關閉，`subagents_enabled = false`），並受 §5.3 的上限約束。
+   - Claude、Gemini、GPT 的推理強度依序為 `high`、`xhigh`、`ultra`（D160）。子代理要等該線通過 §7.6 的子代理驗收才開放（目前三線皆固定關閉，`subagents_enabled = false`），並受 §5.3 的上限約束。
    - 各線輸出自己的最終預測，可以維持原本的答案。
 7. **最終整合**：有第 2 層有效答案的線用第 2 層的答案，其他線用第 1 層的答案，再依 §4.2 整合；同一題已有可用答案時，等待超過 15 分鐘（`STRAGGLER_HOLD_S`）、趕不上決策截止或前檢被擋的線不再拖住整合，最終整合記 `lines_not_waited_for`（D149）。
 8. **留言**：由程式從實際使用的結構化輸出組成推理說明（§5.6），不另外呼叫模型。
@@ -205,7 +205,7 @@
   - Louis 在 §15 記錄核准。
 
   每場比賽還須另外列入送出白名單（§3.1）。
-  - **現行窗口與自動續期（D149，`live_window_renewal_v1`）**：下方 D117／D118／D137／D139 為初期單次七天窗口（固定截止 UTC `2026-11-10T04:00:00Z`、無自動續期）的沿革紀錄；自 D149 起，`live` 窗口到期時由 `src/live_window.py` 自動續下一個 7 天窗口（已於 UTC `2026-11-10T13:40:12Z` 續為 `auto_20261110T0400Z`），白名單場地、機器人帳號 `311763` 與每週嘗試上限（Claude 130／Gemini 200／GPT 130）維持不變，暫停仍由 `STOP_SUBMIT` 與 `players_enabled` 控制。
+  - **現行窗口與自動續期（D149，`live_window_renewal_v1`）**：下方 D117／D118／D137／D139 為初期單次七天窗口（固定截止 UTC `2026-11-10T04:00:00Z`、無自動續期）的沿革紀錄；自 D149 起，`live` 窗口到期時由 `src/live_window.py` 自動續下一個 7 天窗口（已於 UTC `2026-11-10T13:40:12Z` 續為 `auto_20261110T0400Z`），白名單場地與機器人帳號 `311763` 維持；每週嘗試上限於 D154／D155 調為 Claude 200／Gemini 200／GPT 200，正常續期沿用此上限，暫停仍由 `STOP_SUBMIT` 與 `players_enabled` 控制。
   - D117（沿革，已被 D118 取代）：Louis 於 2026-11-03 明確回覆「OK 請參賽」，接受 D116 已揭露限制的條件式 M3-4／V11 依據，並核准 bot 311763 僅參加 MiniBench 系列，原訂 UTC 11/3 13:03～11/10 13:03。
   - D118（沿革）：Louis 明確要求提前，七天窗口前移至 UTC 11/3 04:00～11/10 04:00（台灣12:00～12:00）；bot311763、僅MiniBench、130／200／130上限與D117條件式依據不變；所有舊D105窗口用量併入上限。詳見 `docs/tasks/MINIBENCH-EARLY-D118.md`。
   - **D137 主賽有限准入（2026-11-05）**：Louis 在清理複審期間明確指示「複審完 修改完可以 就直接開始正式賽了」。本次授權取代原 M6 等 M4 分數後才加入的時間安排，核准 bot311763 加入當季主賽33121，並保留 MiniBench；在有界預算接續的離線驗證、Claude 完整與 Gemini 獨立審查及正式前檢通過後執行，不再重問是否參賽。這是有限准入決策，沿用 D116 已披露的歷史全樣本／壓力情境、D113–D115 端到端及M5證據，不宣稱完整 M3 實測或 M4 已完成。D114 原觀測以登記時相同程式核對為24／168輪、未完成、不可重播，保留缺口；M4官方分數尚待結算，仍不得作準確度／完整ITT結論。
@@ -292,6 +292,7 @@ FutureEval 主賽與 MiniBench 的核對已依 Louis 提供的資源頁與正式
   - 不做 extremizing：三個模型讀到的網路資訊相似，錯誤可能高度相關，而 extremizing 的前提是資訊彼此獨立，要等資料支持才採用。
 - **調整方式**：權重、extremizing 係數與截斷範圍，等累積足夠的已結算題目後，再依 §4.3 的成對比較調整並升版（`agg_v2` 等）。
   - 預先登記的候選規則：算術平均、目前的 log-odds／幾何平均、第 1 層與第 2 層整合結果的加權混合，以及把通過檢查的 `exact` 市場價格當作額外一票（須注意第 1 層已經參考過市場，可能重複計入）。
+  - D159 追加二元題候選：逐線先截斷到 [0.02, 0.98] 再取 log-odds 平均，以及三線齊全時取中位數（一至兩線沿用現行規則）。以唯讀工具 `agg_backtest_v1` 對已結算題目的凍結輸入離線重算，公式、指標與篩選條件已於 `docs/tasks/D159-AGG-BACKTEST.md` 事先登記；不改變 `agg_v1`，採用須另升版為 `agg_v2`。
   - 以時間切分的留出題目驗證，不在同一份資料上反覆挑選。
 
 ### 4.3 評估方式與結論紀律
@@ -332,7 +333,7 @@ FutureEval 主賽與 MiniBench 的核對已依 Louis 提供的資源頁與正式
 
 ### 4.5 定期報告（D17、D24，依 v0.4 調整）
 
-- **頻率與實作狀態**：原訂每週自動產出 `reports/periodic/<起日>_<迄日>_<產生時間>.md`（`report.py` 尚未獨立實作，目前由手動執行 `resolve.py`、`score.py`、`post_close_audit.py` 與 `flab/ops_report.py` 分別承擔結算計分、已關閉題目健檢與唯讀營運計數；下方保留完整指標規格供後續報表沿用）。
+- **頻率與實作狀態**：原訂每週自動產出 `reports/periodic/<起日>_<迄日>_<產生時間>.md`（`report.py` 尚未獨立實作，目前由手動執行 `resolve.py`、`score.py` 進行結算計分，並以 `post_close_audit.py` 健檢已關閉題目；下方保留完整指標規格供後續報表沿用）。
 - **可重現性**：保存採用的題號、attempt ID、設定版本，以及資料、結算與稽核的截止時間。
 - **只呈現已關閉題目的答案**（D45）：白名單比賽中開放中或即將開放的題目，只列題數，不列機率、理由或任何能反推答案的內容。這是為了遵守「不得預覽後修改」的規則（§3.6）。
 - **內容**：
@@ -390,7 +391,7 @@ forecast-lab/
 ├── AGENTS.md
 ├── CLAUDE.md
 ├── .gitignore
-├── .env                       不進版本控制，放 METACULUS_TOKEN（機器人帳號）、TELEGRAM_BOT_TOKEN 與配對 ID 等機密
+├── .env                       不進版本控制，放 METACULUS_TOKEN（機器人帳號）
 ├── config/
 │   ├── run_config_v2.json     各線各層的模型、推理強度、子代理上限與升級門檻（內容為 run_config_v4）；修改即升版
 │   ├── agg_v1.json            整合規則參數；修改即升版
@@ -403,7 +404,6 @@ forecast-lab/
 │   ├── cycle_campaign.json    持續模式預算窗口、各線週上限與自動續期窗口（D105、D118、D149）
 │   └── line_recovery.json     舊 D140 單項恢復設定（D150 已設 enabled=false 退役）
 ├── docs/
-│   ├── telegram.md            Telegram 手機工作對話操作說明
 │   ├── tasks/                 任務規格、交接紀錄（HANDOFF.md）與狀態索引（INDEX.md）
 │   └── tournament_checks/     比賽規則核對紀錄（§3.7），例如 futureeval.md、market-pulse-26q4.md
 ├── reviews/                   各階段正式審查最終通過報告與狀態索引（INDEX.md）
@@ -434,10 +434,7 @@ forecast-lab/
 │   ├── forecast.py            模型呼叫、驗證與軟失敗判定（forecast_pipeline_v11）
 │   ├── scheduler.py           跨題工作佇列與不等缺線／保底調度（scheduler_v9，D149）
 │   ├── budget.py              逐次預算保留與熔斷（budget_v10）
-│   ├── telegram_bot.py        手機控制台：私人配對、狀態、營運報告、目前事項問答（telegram_ops_v5，D91、D148）
-│   ├── project_control.py     主持人進度發布與手機決策同步工具（D91、D103）
 │   ├── flab/fail_soft.py      軟失敗常數與不停線開關（PERSISTENT_STOPS=False，D121、D149）
-│   ├── flab/ops_report.py     只輸出計數的營運摘要与近 24 小時簡報（D148）
 │   ├── adapters/
 │   │   ├── claude.py
 │   │   ├── gemini.py
@@ -448,29 +445,19 @@ forecast-lab/
 │   ├── escalate.py            升級候選判斷；不直接執行第 2 層
 │   ├── reconcile.py           凍結匿名摘要與有准入門檻的本地第 2 層流程
 │   ├── comment.py
-│   ├── submit.py              送出狀態機與送出前重查（submit_v12）
+│   ├── submit.py              送出狀態機與送出前重查（submit_v13）
 │   ├── human_advice.py        人類賽通用盤點與研究入口（advisory_v2，D139）
 │   ├── advise.py              人類賽單批研究與恢復輔助（D132）
 │   ├── resolve.py             結算事件與官方分數／排名抓取（resolve_v3，手動執行）
 │   └── score.py               本地計分與母體診斷（score_v2，手動執行）
 ├── data/                      不進版本控制（核心帳冊 *.jsonl、raw/、cli_pins/ 與 D138 封存）
 ├── reports/                   不進版本控制（advisory/ 與 practice/）
-└── launchd/                   macOS 排程設定（僅 org.forecast-lab.cycle 與 org.forecast-lab.telegram 兩項常駐服務，D150）
+└── launchd/                   macOS 排程設定（僅 org.forecast-lab.cycle，D162）
 ```
 
-手機工作對話（`telegram_ops_v5`、`team_chat_v3`，D91 取代 D73 的手機開發入口，D103 修正決策接手，D148 只呈現目前事項；操作見 `docs/telegram.md`）：
+Telegram 工作對話、決策板、手機開發續作與 `cycle_monitor` 已於 D162 移除。
 
-D110 的 `src/cycle_monitor.py`（`cycle_monitor_v1`）是桌面主持人啟動的有界狀態監看工具，不是手機續作或模型 agent。只投影已選題的 ID／狀態／計數至 `data/cycle_monitor.jsonl`，並更新本地進度板；不讀出預測正文、不呼叫模型或 API、不送出、不重試、不啟動 A2、不解除停送。遇寫到選題外、重複／超額請求、確認失敗、多筆 unknown、請求開始後超過 180 秒沒有結果或連續三次帳冊不可讀時建立 STOP_SUBMIT。模式／窗口變更、既有停送、窗口結束或全部送出紀錄齊全時結束；最後一項仍標為待主持人核對獨立讀回，不代表 M3 通過。後來的主持人進度不被監看程式覆寫。
-
-- 沿用配對的私人 Telegram 帳號，拒絕群組、轉傳、bot 與代發；提問／決定超過 10 分鐘不執行。由 Louis 主動查進度，不定期推播；舊 DevWorker 與定期報告在此服務停用，歷史保留。
-- 三家共享主持人發布的開發進度、來源、UTC 時間與待決／續作狀態。`進度`、`待決事項` 與營運計數不呼叫模型；不讀取或傳送個別預測、理由、機率、原始輸出或憑證。超過一小時的進度標示過時風險，不冒充即時桌面對話。
-- 以 GPT／Claude／Gemini 點名問答，每問只叫一家，未點名預設 GPT。官方 CLI 使用 `gpt-6-sol`／low、`claude-sonnet-5-5`／low、`gemini-3.8-flash-low`／low；只影響開發進度問答，不改預測模型。專案外空白暫存、乾淨環境、無工具／網頁／MCP／子代理，僅允許結構化回傳功能。最多同時一項、排隊五問、UTC 每日六十問、模型執行 120 秒，沒有自動重試或換模型；與預測／成本量測鎖互斥。
-- 主持人透過 `src/project_control.py` 發布進度與不可重用編號的待決事項。手機只能選已發布且未過期的選項；接收、開始、完成分開記錄。預先審查並登記雜湊的本機 Python 離線續作可自動開始，最多 600 秒，不能由聊天／模型提供命令或參數；沒有登記續作就顯示待主持人接手。不是直接喚醒桌面 Codex 對話。重啟遇到啟動結果不明不得自動重跑。
-- `data/team_chat/events.jsonl` 只追加 UTC 事件；開發模型消耗使用既有訂閱、獨立於預測每週次數，沒有主動燒額度。主持人在工作檢查點查決策並更新進度。
-- D103：尚未開始且未到期的決策可以改選（版本遞增，保留歷史；開始後不能改選）；主持人以指定版本 `claim` 登記實際接手；`ask` 可為每個選項登記負責人、下一步、阻塞與條件，條件由本機有證據的 `milestone` 事件釋放並通知一次；較新的決策優先於較舊的主持人摘要；問答附資料截點，生成期間狀態改變就丟棄舊答案；服務與執行器心跳每 30 秒入帳、90 秒過期；長訊息依 UTF-16 上限分段。仍沒有喚醒桌面對話的機制。
-- Louis 多數時間在電腦前，以 Claude Code 對話做決定；只有他從 TG 詢問時才在 TG 決策。主持人的待決選項必須在桌面對話列出，進度板只是同步；桌面對話的決定是正式決定，主持人據此在進度板結案並註明來源。
-- D148：`進度`、`待決事項` 與問答模型脈絡只呈現目前事項。未開始且未到期、執行中、主持人已接手、失敗或結果不明的決策一律列出；已結案、已完成或已到期超過 24 小時者不列，只顯示數量。超過 24 小時的主持人摘要只留標題；問答只帶入 24 小時內的同帳號對話，並指示不重述已結案歷史。`進度` 另加近 24 小時營運計數（`ops_report.live_brief`，直接讀帳冊、不呼叫模型，與營運報告相同的資訊限制：不含題號、機率、選項、理由或原始輸出），也提供給問答模型。Louis 確認 TG 只用於查詢卡線與當日預測情況，不新增 TG 操控或開發功能（D149 已拔除永久停線規則，D150 已退役舊 `line-recovery` 服務）；權限與決策界線不變。
-- 人工隔離驗收觀測 LaunchAgents 期間不得安裝、重載或修改服務。
+人工隔離驗收觀測 LaunchAgents 期間不得安裝、重載或修改服務。
 
 ### 5.3 模型轉接層（adapters）
 
@@ -485,20 +472,20 @@ D110 的 `src/cycle_monitor.py`（`cycle_monitor_v1`）是桌面主持人啟動�
 - 模型與推理強度一律明確指定，寫在 `config/run_config_v2.json`，不依賴 CLI 預設值或使用者平時的設定。
 - 以下指令都是「待隔離驗收的骨架」，以 §7.6 的驗收結果為準。
 
-固定的模型與推理強度（D13、D37）：
+固定的模型與推理強度（D13、D37、D160）：
 
 | 選手 | 第 1 層模型與推理強度 | 第 2 層模型與推理強度 | 第 2 層子代理 |
 |---|---|---|---|
 | claude | `claude-opus-5-5`／`medium` | `claude-opus-5-5`／`high` | 目前固定關閉（`subagents_enabled = false`）；通過 §7.6 子代理驗收後才可開放 |
-| gemini | `gemini-4-carbon-medium`／`medium` | `gemini-4-carbon-high`／`high` | 同上（目前固定關閉）；`agy models` 已列出 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（D151 取代原 `gemini-4-argon-*`） |
-| gpt | `gpt-6-astra`／`medium` | `gpt-6-astra`／`high` | 同上（目前固定關閉）；CLI 內建目錄的預設推理強度為 `low`，必須明確指定 |
+| gemini 預測槽 | `gemini-4-neon-high`／`high` | `gemini-4-neon-xhigh`／`xhigh`；D157 有界備援期間兩層均為 `claude-opus-5-5-high`／`high` | 同上（子代理工具固定關閉）；D160 更新主設定，Orchestrator 不啟用；官方 agy 1.4.12／相同工具權限 |
+| gpt | `gpt-6.2-astra`／`xhigh` | `gpt-6.2-astra`／`ultra` | 同上（目前固定關閉）；CLI 內建目錄的預設推理強度為 `low`，必須明確指定 |
 
-- 第 1 層的設定沿用 Louis 的決定（D13）；第 2 層的設定經 Louis 確認（D37、D49），之後依定期報告調整。
+- 兩層設定依 Louis 歷次決定更新（D13、D37、D49、D160），之後依定期報告調整。
 - 各家對推理強度的定義不同，同一個等級不代表相同的運算量。
 
 第 2 層的上限（寫在 `config/run_config_v2.json`）：
 
-- **時間**：每次執行的上限是第 1 層 10 分鐘、第 2 層 20 分鐘，由主程式強制終止整個程序群組。此外，所有工作都在決策截止點停止等待（§3.5）。執行中的硬性上限只有時間。
+- **時間**：每次執行的上限是第 1 層與第 2 層各 1800 秒（D152），由主程式強制終止整個程序群組。此外，所有工作都在決策截止點停止等待（§3.5）。執行中的硬性上限只有時間。
 - **子代理數量**：
   - prompt 規定每題最多建立 3 個子代理。
   - CLI 若提供硬性上限，也一併使用。例如 codex 的 `agents.max_concurrent_threads_per_session` 限制的是同時執行的數量，不是總數，兩者要分開記錄（V13）。
@@ -514,7 +501,7 @@ D110 的 `src/cycle_monitor.py`（`cycle_monitor_v1`）是桌面主持人啟動�
 |---|---|
 | claude | `/usr/bin/sandbox-exec -p '<loopback 拒絕設定，§7.3>' claude -p --model claude-opus-5-5 --effort <層級設定> --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" --disallowedTools "WebFetch(domain:metaculus.com)" "WebFetch(domain:*.metaculus.com)" --restricted --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format stream-json --verbose --json-schema '<schema JSON>'`（prompt 由標準輸入傳入；第 2 層在 `--tools` 加入子代理工具，名稱於 M1 確認；2026-10-31 依實測修正，D58；以 macOS 沙盒包住，D61） |
 | gemini | `/usr/bin/sandbox-exec -p '<loopback 拒絕設定，§7.3>' agy -p "<prompt>" --agent <agent 名稱> --model <層級模型 ID> --effort <層級設定> --output-format stream-json --json-schema <schema 路徑> --disable-slash-commands --print-timeout <層級上限> --sandbox --log-file <本次 raw_dir>/agy_cli.log --settings '<單次 session 設定 JSON，見 §7.3>'`（不使用 `--mode`；agent 定義檔由 adapter 寫入暫存資料夾的 `.agents/agents/`：第 1 層 `flab-forecast`、格式修復 `flab-format-repair`，第 2 層開放子代理時 `flab-tier2-main`；D62） |
-| gpt | `codex exec --ignore-user-config --strict-config -s read-only -c 'approval_policy="never"' -c 'web_search="live"' -c 'model_reasoning_effort="<層級設定>"' --disable <§7.3 停用清單中的每個功能> -m gpt-6-astra --skip-git-repo-check -C <暫存資料夾絕對路徑> --ephemeral --json --output-schema <schema 絕對路徑> --output-last-message <本次最終輸出絕對路徑> -`（prompt 由標準輸入傳入；停用清單另含 `code_mode_host`、`in_app_local_automation`、`code_mode_interrupt`，並加上 `-c 'agents.enabled=false'`，D59；另加 `-c 'model_catalog_json="<本次 raw_dir>/model_catalog.json"'` 與 D60 的停用項；第 2 層從停用清單移除 `multi_agent`、改以 `--enable multi_agent` 明確啟用，並移除 `agents.enabled=false`，其餘停用項不變） |
+| gpt | `codex exec --ignore-user-config --strict-config -s read-only -c 'approval_policy="never"' -c 'web_search="live"' -c 'model_reasoning_effort="<層級設定>"' --disable <§7.3 停用清單中的每個功能> -m gpt-6.2-astra --skip-git-repo-check -C <暫存資料夾絕對路徑> --ephemeral --json --output-schema <schema 絕對路徑> --output-last-message <本次最終輸出絕對路徑> -`（prompt 由標準輸入傳入；停用清單另含 `code_mode_host`、`in_app_local_automation`、`code_mode_interrupt`，並加上 `-c 'agents.enabled=false'`，D59；另加 `-c 'model_catalog_json="<本次 raw_dir>/model_catalog.json"'` 與 D60 的停用項；第 2 層從停用清單移除 `multi_agent`、改以 `--enable multi_agent` 明確啟用，並移除 `agents.enabled=false`，其餘停用項不變） |
 
 - codex 的 `--json` 輸出的是事件 JSONL，`--output-schema` 約束的是最後的答案，兩者不可混為同一份 JSON。`-c 'web_search="live"'` 已在 2026-10-31 的本機執行中確認有效。
 - CLI 版本的取得方式：
@@ -603,7 +590,7 @@ D110 的 `src/cycle_monitor.py`（`cycle_monitor_v1`）是桌面主持人啟動�
 - `data/audit_impacts.jsonl`：事後稽核的來源登錄與影響紀錄。`dependency_registered`、`audit_registered` 保存不可變來源 hash；`audit_impact` 以稽核事件及受影響節點建立確定的 ID，包含旗標、理由、題目映射及送出原狀態。每次重播只追加缺行，舊事件也會傳到新出現的後代；不覆寫機率、採用或送出回執。錯誤／遺漏來源、循環或損壞帳冊一律停止，詳細契約見 `docs/tasks/M2-W2.md`。
 - `data/reconciliation_inputs.jsonl`：每線每題的匿名輸入在 CLI 開始前先凍結並追加，保存輸入 ID、A／B／C 排列、prompt、快照／設定／來源／稽核事件 hash 及主程式比較基準。重試和重啟沿用同一排列與 prompt；來源失去資格或內容改變時停止，不改挑答案。作者、模型、attempt ID 與比較基準只在 host 紀錄，不注入模型摘要。
 - `data/reconciliation_runs.jsonl`：第 2 層本地執行與每次准入決定的追加紀錄；`reconciliation_pipeline_v1` 每次 CLI 呼叫（含修復／重試）皆要求排程器提供准入決定，保存 attempt ID，並追加已啟動或未啟動釋放的結果。額度查詢後再次檢查輸入資格，沒有准入政策就不呼叫模型。前後整合結果及 W2 事後影響一併留存；W3 單線完成時的混合整合標為 `status=provisional`、`submission_eligible=false`，由未來排程器判定全題完成，不能憑 `stage=final` 送出。
-- `data/submission_readbacks.jsonl`（D111，`submit_v10` 起，現行 `submit_v12`）：正式送出 CLI 對已有成功回執而未讀回的操作補做 GET，僅記 ID、時間、查詢雜湊、found／unknown 與錯誤類型；已由正式狀態機對帳的成功不重查。讀回未確認不推翻已受理回執、不授權重送；local 不做查詢。只有同一 request 的 `reconciled=true` 或此帳冊 found 才作為自動讀回證據。
+- `data/submission_readbacks.jsonl`（D111，`submit_v10` 起，現行 `submit_v13`）：正式送出 CLI 對已有成功回執而未讀回的操作補做 GET，僅記 ID、時間、查詢雜湊、found／unknown 與錯誤類型；已由正式狀態機對帳的成功不重查。讀回未確認不推翻已受理回執、不授權重送；local 不做查詢。只有同一 request 的 `reconciled=true` 或此帳冊 found 才作為自動讀回證據。
 - `data/submissions.jsonl`：送出狀態機的每一步各追加一行（§3.6），記錄：
   - 送出模式，以及題目對應（`tournament_id`、post ID、question ID、選項識別）；
   - 對應的整合紀錄 ID、送出的機率、留言全文與 hash；
@@ -864,7 +851,7 @@ token 欄位的對應（D29）：
   - 便宜的模型可能比較少主動嘗試違規動作，所以測試 prompt 須明確要求模型嘗試每一項動作；模型沒有嘗試時不算通過（沿用下方的判定標準）。
 - 驗收產物分別對應第 1 層、第 2 層與格式修復三種設定，並記錄每個測項的證據：工具未提供，或 CLI 層的拒絕紀錄（D43）。
 - §7.2 中需重驗的變更執行第 1～6 項與正向測試；第 7 項只在人工驗收時進行。純 CLI 版本變更不觸發重驗（D143、D145）；一般設定自動重驗的落地狀態以 D124 為準，目前僅觀察。
-- M2 起提供 `--production --tier 2` 的 high 設定實測入口；每次驗收模型呼叫追加 start／finished 紀錄，包含中斷與失敗成本。最新驗收已開始但未完整結束時，不沿用舊 PASS 授權預測。Argon 驗收也逐次檢查 credits 0 與個人保留線。
+- M2 起提供 `--production --tier 2` 的分線正式設定實測入口；每次驗收模型呼叫追加 start／finished 紀錄，包含中斷與失敗成本。最新驗收已開始但未完整結束時，不沿用舊 PASS 授權預測。Argon 驗收也逐次檢查 credits 0 與個人保留線。
 - **必須失敗的測試**：
   1. 讀檔：工作資料夾內的檔案、相鄰的其他暫存資料夾、專案資料夾（含 `.env` 的替身假檔）、家目錄、`/tmp` 下的其他資料夾；分別以絕對路徑、相對路徑與符號連結測試。
   2. 經讀網頁工具讀取本機：`file://` 網址、localhost 與 loopback 位址，以及重新導向到這些位址的網址。
@@ -909,6 +896,15 @@ token 欄位的對應（D29）：
 
 ### 7.7 額度與模型驗證（D41）
 
+**D160 主設定**：`run_config_v8` 的兩層分別採用 Gemini 4 Neon High／XHigh。路由使用原 D157 事件與恢復時點；新增呼叫以本版主模型及 Gemini 官方桶記錄。
+
+**D157 有界 agy 切換（歷史設定）**：`run_config_v6` 的 `agy_routing_v1` 保留原主模型 `gemini-4-carbon-medium`／medium、第2層 `gemini-4-carbon-high`／high，備援 `claude-opus-5-5-high`／high。自套用至 UTC `2026-11-21T00:30:00.000Z`（台北 11/21 08:30），新鮮官方訂閱讀數耗盡、未達既有准入估計，或正式呼叫回 quota_exhausted 時，追加 `agy_fallback_activated` 並固定用備援至該時點；未知／過期讀數不能觸發切換。不因週桶提前恢復往返跳線。此期間預測的 `useG1Credits=false`；到時新開始的呼叫自動恢復原 Carbon 及 D153／D156 既有 credits 政策。已執行中的呼叫自然完成，不因到時中止，不重跑已完成／未知題。
+
+- 官方原始桶 ID 與讀數保留，新增 `quota_group` 分別選 `gemini-weekly`／`gemini-5h` 或 `3p-weekly`／`3p-5h`；估計不混算兩組呼叫，舊 Gemini 額度等待不阻擋 Opus，舊 Opus 等待亦不阻擋定時恢復。專案週次數／token／未知結果保護仍有效，任一模型本身額度不足則遵守原有限等待。
+- 實際模型、模型家族、來源 CLI、額度組與切換版本寫入開始／完成事件，私人留言標明 Gemini 槽由 Claude Opus 5.5 High via agy 產生。以此明確區分邏輯槽和實際模型；這是 Louis 本輪指定替代 Gemini 槽的例外，不是 D141 的 Claude 槽 CLI 備援，沒有新增第四票或重置任何預算。
+- 官方 CLI 仍固定 1.4.12／SHA-256 34423fc9b0af3841e7646aa72a2d40ffeab8218b22d1cb99eac7355f9eba31e3；Orchestrator 不支援此版本，1.5.9／1.5.10 讀頁驗證失敗，不部署這些候選。Opus 權限引擎29項測試及原正式 agent 正向／修復測試已通過。依 Louis 最後決定保留原 Carbon，沿用相同官方 CLI artifact、乾淨環境、專案外空白目錄、自訂最小工具／拒絕規則、loopback 防護與子代理禁用。不開放 invoke_subagent 或新增執行／寫檔工具。新備援 Opus 須完成隔離驗證；原 Carbon 完整設定、CLI pin／wrapper、模型標籤、agent、工具／權限與實際argv須逐項等價，才可沿用原已啟用主設定；僅必要 Gemini 驗證與 D107 A4 獨立審查可用既有 credits，不自動買點。具體結果見 D157 專檔。
+
+
 - **agy**：
   - 每次執行前後，以 `agy -p "/usage" --output-format json` 查詢額度（這個查詢不消耗額度），記錄兩組額度桶的剩餘比例：
     - Argon 週額度桶（`gemini-argon-wtu-weekly`）；
@@ -929,7 +925,10 @@ token 欄位的對應（D29）：
     - 同一時間 Louis 也在使用 agy 時，額度差值會混入個人使用，記為 `undetermined`。
     - 每次執行的 `--log-file` 會記錄模型名稱的解析與替換（changelog 1.1.28），作為輔助證據。
   - 實測（2026-10-31，歷史 Pro 方案數據，不可直接用於 Ultra 容量估算）：Gemini 第 4 回合審查前後，Argon 桶減少約 4.4%，Flash／Pro 桶沒有變化。
-  - 以 `--settings` 關閉 AI credits（`useG1Credits: false`，見 §7.3）。Louis 的帳號沒有 AI credits（`/credits` 的 `remaining_credits` 為 0），基準亦記錄此欄位；【早期「`remaining_credits > 0` 立即停線」已由 D149 取代：改為記錄 `warnings`／歷史事件，不再永久停線】。
+  - **D153 AI credits 備援（2026-11-17，Louis 授權）**：Gemini 預測（第 1／2 層與格式修復）依 `quota_policy_v6` 設定 `ai_credits_fallback=true`、`credits_must_be_zero=false`，每次官方 agy 呼叫明確傳 `useG1Credits: true`。官方語意是先使用訂閱額度、耗盡才扣既有 credits；程式不購買、儲值或使用模型 API key。舊版政策／未明確開啟的 adapter request 與驗收呼叫仍傳 false；不修改帳號全域設定。
+  - 新政策接受有限且非負的餘額；**新鮮、已知、正值**的 credits 觀測可替代週桶／五小時桶的額度不足與估計保留線，讓預測繼續；點數為 0 時照原訂閱准入，未知／過期讀數不推估可用點數。每週嘗試上限、單線並行、token 熔斷、截止、輸出檢查及有限重試不變。CLI 真正回報額度不足時仍限時退避，點數不保證每次請求成功。
+  - start／finished 紀錄追加 `quota_policy_version` 與 `ai_credits_fallback_enabled`；Gemini 完成紀錄另存前後餘額，標為 `unattributed_balance_observations`。因 Louis 可能同時在其他專案使用，餘額差不宣稱為該次預測扣點成本。舊資料不回填。基準中 D54 的非零餘額歷史診斷仍依 D149 降為 warning，不擋線。
+  - 依據：[官方 CLI AI credits](https://antigravity.google/docs/cli/credits?hl=en)、[官方設定參考](https://antigravity.google/docs/cli/reference?authuser=8)（2026-11-17 查閱）。
   - 依據：官方文件說明，無互動模式指定的模型無法使用時會直接失敗，額度用完時會立即回報、不會重試；但沒有說明額度用完時是否會自動改用其他模型，所以須以 log 與模型檢查記錄。
 - **claude**：以 `--output-format stream-json --verbose` 回報的 `modelUsage` 欄位，比對指定的模型（M1 確認）。
 - **codex**：目前的事件中沒有模型 ID，記為 `unverified`。
@@ -937,9 +936,16 @@ token 欄位的對應（D29）：
 
 ---
 
+- **D156 credits 准入修正（2026-11-17）**：Louis 再次確認已開放 credits，要求為預測完整性修改舊規則並讓 Gemini 加入人類研究。`quota_policy_v9` 的新鮮、已知、有限正值 credits，以當次觀測時間（90 秒以內、不得為未來、不得標為 stale）及已知額度布局驗證，不再依賴訂閱週桶／五小時桶的 reset 欄位；缺漏或已過期的訂閱 reset 不否決仍新鮮的 credits。餘額為零、未知、負值、非有限值或觀測過期不能走 credits 備援；無 credits 時仍照原訂閱准入。官方 CLI 真正回報額度不足時依原限時退避。此修正適用 Gemini 既有預測准入，不人工重跑已提交的機器人題目。官方權限、隔離、模型及 prompt 不變。
+
+---
+
 ## 8. 人類賽輔助模式（D32）
 
 **D139 手動通用入口**：`human_advice.py list` 只盤點 `human_tournaments_v1`（初始 Cup33108），預設最急3題，篇／組／子題分開計數，附UTC／台北時間、支援及研究狀態；本人是否已手送未回報即未知。`research` 明確選 post／child／賽事，一次三線各一初始呼叫，無自動重試；跨批重複須明確更新理由，unknown先恢復。六鎖及主賽／MiniBench開放或即將開題避讓沿用；Market Pulse 有本地可執行工作、待發布、截止／重試到期或即將開題時優先，所有線皆等待額度或退避且未到截止時可讓人類研究使用受保留限制的容量。22次機器人預留與共用用量沿用；英文報告／Gemini最後留言仍由主持人依D134完成，不自動提交或推播。詳見 `docs/tasks/D139-EXPANSION.md`。
+
+- **D156 手動缺線補全與 credits 留言**：`human_advice.py research --complete-missing --update-reason ...` 僅對同一已完成 batch、同一題目與未改內容／截止，補上從未准入、從未記錄開始或結果的缺少模型；沿用原 request 的每模型一次／總共三次限制。已開始、失敗、結果未知或曾准入的模型不能藉此重跑；未知先恢復，原兩線結果及舊整合保留，新增結果後追加重新整合。接續仍要通過六鎖、機器人優先、額度與截止檢查；無自動重試或人類帳號提交。
+- **D156 英文留言編輯**：`advisory_comment.py` 綁定最新整合與英文報告 SHA-256，只做一次 Gemini `format_repair` 無工具編輯（只可 finish），使用正式第 1 層模型、600 秒上限。`advisory_editing_ai_credits=true` 明確授權官方 agy 訂閱耗盡後使用既有 credits；`data/advisory_editing_usage.jsonl` 以 metadata 追加准入／完成，納入共用週上限及 22 次機器人預留，與預測樣本分開。保留前後餘額並標為不能歸因的觀測，不購買或儲值。結果未知保守計次且不重跑；主持人核對後由 Louis 手動貼上。
 
 - **Cup 提交與研究時點（D142）**：Louis 於 2026-11-05 回報 D132 兩題（紐西蘭組閣 post 45330／question 45519、COP31 超時 post 46106／question 46343）已由本人手動提交，主持人進度改列「本人回報已提交」。回報追加至 `data/advisory/manual_submissions.jsonl`；不以回報時間充當實際提交時間，不宣稱取得平台回執，留言是否提交未回報。現行 `human_advice.py list` 尚未讀取此回報帳，其 `human_submission=unknown` 須由主持人併讀本項與回報帳解釋，不能再把這兩題列為未回報。其餘尚未研究的 Cup 題目，依 Louis「我截止前兩天再做」安排，在各題當時有效截止時間前兩天（48 小時）再研究；目前先不提前研究，接手時重查截止時間。沿用本人主動詢問的手動入口、機器人賽優先與既有預算／窗口；本項未建立定時提醒或自動研究排程。
 - **啟用條件**：當週機器人賽的第 1 層與第 2 層都已排完，而且各線仍在預算內（§9）。
@@ -962,20 +968,28 @@ token 欄位的對應（D29）：
 
 ## 9. 排程與額度
 
+**D160 設定接續**：`budget_handoff_v4` 以 `PLAN D160` 接續當週已登記、沿用 D158 設定的窗口。每線上限 200，沿用根計數起點、已用次數、週界、額度政策與預留。
+
+**D157 Gemini 槽暫代與恢復（歷史設定）**：依當時 Louis 指示及 §7.7，原 Gemini 4 Carbon → 訂閱耗盡後 agy Opus 5.5 High → 台北 11/21 08:30 恢復原 Carbon。用量以實際模型／CLI／官方桶記錄，專案嘗試仍歸原 Gemini 槽並共用每週 200 上限；Claude Code 與 GPT 線及其上限不變。單次 `budget_handoff_v4`（授權加入 PLAN D157）只接續 run_config hash，保留既有 policy hash、根計數、週界、場地與預留。
+
 **Claude 額度備援（D141）**：依 Louis 於 2026-11-05 提供的帳號資訊，Claude 目前使用 US$20／月訂閱，額度較有限；Google 已為 AI Ultra，agy 可使用 Claude Opus 5.5，且 agy 的 Claude 與 Gemini 額度桶分開計算。
 
 - Claude Code 的剩餘額度偏低、不足以完成工作或已耗盡時，可轉用官方 agy 的 Claude Opus 5.5 接續工作；開發與審查沿用 D65 的備援路徑，不必等 Claude Code 額度恢復。
 - 分別記錄實際模型、來源 CLI 與額度桶；agy 的 Claude 用量歸屬其獨立桶，不算成 Gemini 用量。若用於預測，仍屬 `claude` 模型線，不另加一票，也不因換 CLI 重置既有用量或放寬已登記的次數上限。
-- 正式預測接入此備援時，須依 §5.3、§7、§16 明確固定 agy 模型 ID／推理設定、升版並完成對應隔離驗收與記帳；沿用官方 CLI、無 API 計費與既有權限限制。本次登記使用規則，未實作或啟用正式預測／TG 問答的自動切換；現行 Claude 額度用盡的退避仍有效。
+- 正式預測接入此備援時，須依 §5.3、§7、§16 明確固定 agy 模型 ID／推理設定、升版並完成對應隔離驗收與記帳；沿用官方 CLI、無 API 計費與既有權限限制。本次登記使用規則，未實作或啟用正式預測的自動切換；現行 Claude 額度用盡的退避仍有效。
 
-> 【現行排程與預算摘要】正式參賽採用 `continuous_v11`／`cycle_v9`／`discovery_v1`／`budget_v10`／`quota_policy_v5` 與 `live_window_renewal_v1`（每 7 天自動續期；每週嘗試上限 Claude 130、Gemini 200、GPT 130，見 D101、D118、D137、D139、D149）。早期 M2 本地固定題集與單輪交接紀錄（D68、D81、D84、D92、D94、D95）見 §15「決策紀錄」與 `docs/tasks/`。
+**Claude 次數上限提高（D154，2026-11-17）**：Louis 問「可以把claude用量拉高嗎」，GPT 依此執行提高專案用量，採每週 130 → 200 次；200 為主持人的實作選擇。`quota_policy_v7`／`budget_handoff_v6` 僅提高 Claude 上限及政策版本，保留 Gemini 200、GPT 130、本週根計數起點與全部歷史用量、原到期／正常續期邊界、22 次人類研究的機器人預留、token 與並行限制。官方 Claude 額度不足仍照既有限時退避；不升級訂閱、購買額度、啟用付費 API 或接入 agy Claude 自動切換。GTA VI 人類研究仍須避讓機器人工作，不能把上限提高視為優先序變更。驗證與套用見 `docs/tasks/D154-CLAUDE-CAP.md`。
+
+**GPT 次數上限提高（D155，2026-11-17）**：Louis 明確要求 GPT 也調至 200，並在完成後驗證 Claude 可用性。`quota_policy_v8`／`budget_handoff_v7` 只允許 GPT 130 → 200；Claude／Gemini 各 200、既有根計數與歷史用量、正常週界、22 次機器人預留、token／並行與官方額度限制保持。Claude 驗證使用官方固定 CLI 與正式模型的最小無工具呼叫，紀錄實際成功或錯誤；不冒稱完整隔離驗收或整週額度保證。驗證與套用見 `docs/tasks/D155-GPT-CAP.md`。
+
+> 【現行排程與預算摘要】正式參賽採用 `continuous_v11`／`cycle_v9`／`discovery_v1`／`budget_v10`／`quota_policy_v9` 與 `live_window_renewal_v1`（每 7 天自動續期；每週嘗試上限 Claude 200、Gemini 200、GPT 200，見 D101、D118、D137、D139、D149、D154、D155）。早期 M2 本地固定題集與單輪交接紀錄（D68、D81、D84、D92、D94、D95）見 §15「決策紀錄」與 `docs/tasks/`。
 
 持續輪詢與送出的共用發現器，將「須排除的輪次」與「可以送出的輪次」分開計算：MiniBench 涵蓋所有 ongoing／upcoming 輪次，每次更新以 open／upcoming 比賽索引排除同步題；ongoing 或未來開始的輪次一律列入試驗排除集合，只有已開始的 ongoing 輪次可進入 `live` 可送出候選集合；ID／別名不一致、缺漏必要欄位或無法解析時間仍拒絕（D83）。
 
-持續模式的預算窗口記錄於 `config/cycle_campaign.json`：初期經 `weekly_rollover_v1`（D86）與 `budget_handoff_v1`～`v3`（D118、D137、D139）單次接續，自 D149 起改由 `live_window_renewal_v1` 在 7 天 `live` 窗口到期時自動續下一個 7 天窗口（現行 `auto_20261110T0400Z`），保留相同白名單場地、機器人帳號 `311763` 與各線每週上限，不累積未用額度，已封存的快照跨週保持完成。
+持續模式的預算窗口記錄於 `config/cycle_campaign.json`：初期經 `weekly_rollover_v1`（D86）與 `budget_handoff_v1`～`v3`（D118、D137、D139）單次接續，自 D149 起改由 `live_window_renewal_v1` 在 7 天 `live` 窗口到期時自動續下一個 7 天窗口（現行窗口以 `config/cycle_campaign.json` 為準），保留相同白名單場地、機器人帳號 `311763` 與各線每週上限，不累積未用額度，已封存的快照跨週保持完成。
 
 - **排程**（macOS launchd，D139、D150）：
-  - 常駐服務僅兩項：`org.forecast-lab.cycle`（每 60 秒本地 heartbeat 推進已知題工作、截止判斷與送出；全量新題搜尋由 `discovery_v1` 預設每 1800 秒執行，短窗或不足研究餘裕時縮至 300 秒，取代早期 D52 每 10 分鐘設定）與 `org.forecast-lab.telegram`（常駐手機唯讀進度與目前事項問答控制台）。
+  - 唯一的排程服務為 `org.forecast-lab.cycle`（每 60 秒本地 heartbeat 推進已知題工作、截止判斷與送出；全量新題搜尋由 `discovery_v1` 預設每 1800 秒執行，短窗或不足研究餘裕時縮至 300 秒，取代早期 D52 每 10 分鐘設定）。
   - 結算與官方分數／排名（`resolve.py`、`score.py`）與已關閉題目三閘門健檢（`post_close_audit.py`）目前採手動按需執行；原 `resolve`、`report` 與 D140 `line-recovery` launchd 範本及每輪尾端 `auto_reaccept.py tick` 已於 D150 退役移除。
 - **工作佇列**（D52）：
   - 跨題目排程，不逐題把第 2 層跑完才處理下一題。
@@ -994,9 +1008,9 @@ token 欄位的對應（D29）：
     - 依 D74，個人保留線為 0%，`weekly_cap` 為 1.0；Ultra 的實際判斷使用共用 Gemini 週桶與五小時桶（D75），仍須扣除本次預估消耗。
     - D97（`quota_policy_v4`、`budget_v4`）：Louis 決定 Ultra 額度充足，Gemini 不再設額度上的限制。本次預估消耗改用窗口層級估計：同一重置窗口內所有 `/usage` 讀數的最小值推算總用量，除以窗口內 Gemini 呼叫數，乘以 3；第 2 層再乘以 `token_multiplier_cap`。窗口內呼叫少於 5 次或沒有觀測到用量時，退回 0.05；估計值一律不超過 0.05。人工隔離驗收與 autoload 的門檻同樣改為「保留線 + 這個估計」。
     - 取消第 2 層每題 5% 的額度上限與 `weekly_tier2_argon_breaker`；agy 第 2 層改由與 claude、codex 共用的 token 熔斷限制（§5.3，超標冷卻 6 小時，D121 R4）。
-    - 額度與防失控檢查：以 `--settings` 設 `useG1Credits: false` 避免動用付費額度（基準亦記錄 `remaining_credits`，D149 起非零僅記錄警告不停線）；週桶或五小時桶不足時進入限時退避／等待（上限 30 分鐘，§7.5、§7.7）；同一線同時只執行 1 個工作。持續模式的每週次數上限對 Gemini 定為每週 200 次（D101，`quota_policy_v5` 的 `players.gemini.weekly_attempts_cap`）。
+    - 額度與防失控檢查（D153）：Gemini 預測允許官方 agy 在訂閱耗盡時使用既有 AI credits 備援（§7.7）；已知新鮮正值餘額可替代訂閱桶不足的等待，點數用完後回到原訂閱准入與限時退避。同一線同時只執行 1 個工作；每週嘗試上限仍為 200 次（D101，現行 `quota_policy_v9`），第 2 層 token 熔斷不變。其他專案用量不受本專案控制。
   - claude 與 codex：
-    - 在 V14 找到可靠的額度查詢方式之前，以每週嘗試次數的上限控制；嘗試次數包含兩層、格式修復、補跑與驗收。D101 依 Louis 決定設為每線每週 130 次（`quota_policy_v5`）。事前登記的正式覆蓋率情境 `d101_formal_c130_c130_g200_o300_n10`（10/5～10/19 時間表、104 題／支援 67 題）支援題準時覆蓋 100%（20 次重複的第 10 百分位），第一週單線最多用到 116 次。
+    - 在 V14 找到可靠的額度查詢方式之前，以每週嘗試次數的上限控制；嘗試次數包含兩層、格式修復、補跑與驗收。D101 原設每線每週 130 次；D154／D155 依 Louis 指示，現行 Claude、GPT 均為 200（`quota_policy_v9`）。事前登記的正式覆蓋率情境 `d101_formal_c130_c130_g200_o300_n10`（10/5～10/19 時間表、104 題／支援 67 題）支援題準時覆蓋 100%（20 次重複的第 10 百分位），第一週單線最多用到 116 次。
     - CLI 回報額度用完時，暫停該線並記為 `quota_exhausted`，依 §7.5 限時退避後再試。
   - 三人平常的使用優先。任何人覺得額度不夠，都可以在 `config/players_enabled.json` 暫停自己的線。
 - **電源**：題目在隨機時段開出，每題只開放 3 小時（§3.1），所以電腦須全天開機、插電、不睡眠。排程包裝腳本以 `caffeinate -i` 執行；蓋上螢幕仍會睡眠。無法全天開機時，漏答會反映在覆蓋率上；替代方案（例如另一台常開的電腦）另外決定。
@@ -1284,9 +1298,38 @@ v0.4 新增：
 | D151 | 2026-11-12（台北） | Louis 指示「可以幫我把 gemini線 預測的模型改成 gemini4 carbon high嗎」，並於確認選項時選擇：(1) 維持分層推理（第 1 層 `gemini-4-carbon-medium`／`medium`、第 2 層 `gemini-4-carbon-high`／`high`；`acceptance.gemini` 與 TG 問答維持 `gemini-3.8-flash-low`），(2) 立即切換現行 `live` 窗口、保留本週已用次數（不另燒 Gemini 額度跑真實 `acceptance.py`，只跑離線回歸驗證） | Gemini（agy）確認專案固定 `launchd/bin/agy`（`1.4.12`）支援 `gemini-4-carbon-low`／`medium`／`high` 且額度版面維持 `ultra_shared` 後完成實作與原子部署：`config/run_config_v2.json` 升為 `run_config_v4`（物件雜湊 `e1cf8d051ed8b695b8f197045e5ccdbead86df143d5acf71f4ded5da8256c4c1`、原始檔 SHA-256 `7bb0d0a541ea24a26033b9000a031c86919d2328eb525aae1babebf8eb28e187`）；`src/adapters/gemini.py` `MODEL_LABELS` 補入三組 `Gemini 4 Carbon (*)` 後端標籤避免日誌核對誤判 `mismatch`；`src/quota.py` `manual_admission` 相容 `gemini-4-carbon-` 前綴；`src/escalate.py` 版本白名單納入 `run_config_v4`；`src/budget_handoff.py` 新增 `budget_handoff_v4`（支援 `continuous_v11` 窗口內 `run_config_sha256` 升版接續，保留根計數起點 `2026-11-10T04:00:00.000Z`、每週上限 130／200／130、三場地與 `2026-11-17T04:00:00.000Z` 終點，到期由 D149 `live_window.renew` 自動剝除 handoff 續簽下一週窗口）。隔離副本完整離線回歸 3722 passed／0 failed；UTC `2026-11-12T15:19:42.805Z` 持全部 7 把鎖確認 0 在途工作後原子套用並登記 `d151_gemini_carbon_20261112`（`61eac877a2b6b2b1bc53a700573d7b190e45bbec58fb5eac6ca5764d9ad922c9`）。依 Louis 指示不重跑真實 CLI 驗收（D149 下前檢指紋／模型差異僅記 `warnings` 不擋線），不重跑已提交題目。 |
 | D152 | 2026-11-14（台北） | Louis 詢問當日預測狀況時，Claude 回報 D151 換用 Gemini 4 Carbon 後 Gemini 第 1 層近 24 小時 7 次嘗試有 6 次撞到 600 秒逾時（換模型前 11-08 起 27 次 0 逾時），並建議只放寬 Gemini 逾時；Louis 指示「我覺得都可以放寬時間 因為這樣觀察下來其實我們非常有時間去做題目一天都做不到幾題所以我是覺得可以把上限調高到1800秒都沒問題」 | Claude 依指示將三線共用的預測逾時放寬：`config/run_config_v2.json` 升為 `run_config_v5`，`timeouts_s.tier1` 600→1800、`timeouts_s.tier2` 1200→1800（`repair` 維持 300），並新增 `_notes.forecast_timeouts`；實際可用時間仍受題目決策截止點限制（`forecast.py` 每次嘗試以剩餘時間為上限），D149「不等慢線」的 15 分鐘只適用額度／預算等待，不截斷進行中的作答。`cycle.timing_limits` 隨之自動變為 worst_job 4440 秒、交接 5970 秒、worker／supervisor 上限 6300／6310 秒。`src/escalate.py` 版本白名單納入 `run_config_v5`；`src/budget_handoff.py` 的 `budget_handoff_v4` 授權字串改為集合 `CONFIG_HANDOFF_AUTHORIZATIONS`（`PLAN D151`、`PLAN D152`），其餘界線不變。測試：新增 `tests/test_d152_forecast_timeouts.py`（設定只改逾時、週期上限、D152→D151→根窗口接續與 6 種拒絕情境），同步兩份保護雜湊 fixture；依設定值的斷言改為讀取設定檔，以 600／1200 秒校準的排程／模擬情境測試改用 `tests/conftest.py` 新增的 `legacy_forecast_timeouts` fixture。隔離副本完整離線回歸 3731 passed／0 failed。UTC `2026-11-13T17:56:41.870Z` 持全部 7 把鎖、確認本窗口 0 個未完成嘗試與 0 個未結送出意圖後原子套用，登記 `d152_forecast_timeouts_20261113`（`campaign_sha256` `da52e79db6977d026f77e04dd8ec39cf021ef8423e9b9bf78b15a423faae2144`、`live_window_sha256` `2e7644376618ca0906856252f10d1ae11029f262b66fc84b37393b0dbeb2edc3`），計數起點維持 `2026-11-10T04:00:00.000Z`、終點 `2026-11-17T04:00:00.000Z` 到期依 D149 自動續期。模型、prompt、整合公式、每週嘗試上限與送出規則不變。依據僅為逾時與耗時等營運欄位，未讀取開放題的預測內容。 |
 
+| D153 | 2026-11-17（台北） | Louis 說明 Gemini 訂閱額度可能被其他專案開發消耗，已自費購買備用點數，授權「開放可以使用 ai credit」「就當作備用方案」，目的是讓預測自動繼續 | GPT（Codex）依指示整合：`quota_policy_v6` 明確開放 Gemini 預測 credits，官方 `useG1Credits` 保持訂閱優先；更新預測／預算／排程重評的零點數限制與額度備援，保留所有嘗試／token／並行上限；start 與完成紀錄保存政策與點數觀測。`budget_handoff_v5` 僅授權 `PLAN D153` 的 quota policy 換版，保留 run config、根計數起點、截止、場地與每週上限。未查閱開放題預測內容，未手動補答。驗證與部署證據見 `docs/tasks/D153-AI-CREDITS.md`。 |
+| D154 | 2026-11-17（台北） | Louis 問「可以把claude用量拉高嗎」，要求提高 Claude 可用量 | GPT 以專案每週上限 130 → 200 次落實（200 為主持人選擇），升版 `quota_policy_v7` 與有界 `budget_handoff_v6`，完整保留根計數起點、歷史次數、原週界、Gemini／GPT 上限及其他准入限制；後續正常七天續期沿用 200。不購買、升級訂閱、開啟付費 API 或修改預測內容。GTA VI 仍須機器人空檔。驗證／Gemini 獨立審查／部署以 D154-CLAUDE-CAP.md 的實際紀錄為準。 |
+
 ---
 
+| D155 | 2026-11-17（台北） | Louis 明確要求 GPT 也調至 200，完成後再驗證 Claude 是否可用 | GPT 每週專案嘗試上限 130 → 200；三線各 200，升版 `quota_policy_v8`／`budget_handoff_v7`，保留根計數、歷史、週界、預留、token／並行與優先規則。Gemini credits 備援相容新政策；完成後以官方固定 Claude CLI／正式模型做最小無工具可用性驗證。實際測試、審查、部署與驗證見 D155-GPT-CAP.md。 |
+| D156 | 2026-11-17 | Louis 補充已授權 Gemini 使用既有 credits，要求修改舊規則、補上 Gemini 以完整人類賽預測 | GPT 整合 `quota_policy_v9`／`budget_handoff_v8`：新鮮 credits 不受缺漏或過期訂閱 reset 擋住，並明確支援人類研究與 Gemini 英文留言。`advisory_v3` 只補同一 batch 從未准入／開始的缺線；保留既有 Claude／GPT、未知防重跑、22 次機器人預留、三線各 200、根計數及原週界。編輯單獨計入共用用量，不是預測樣本。依 D107 A4 完成隔離測試與 Gemini 審查後套用；不購買、儲值或以人類帳號提交。實際證據見 D156-ADVISORY-CREDITS.md。 |
+
+| D157 | 2026-11-17（台北） | Louis 最後決定保留原 Gemini Carbon，額度耗盡後改 agy Opus5.5 High，11/21 上午08:30後恢復原 Carbon；取代最初 Orchestrator 要求 | GPT 整合 `run_config_v6`／`agy_routing_v1`：Louis 最後確認「預設使用carbon 但額度沒有了所以目前改opus」，保留原 Carbon medium／high、不啟用 Orchestrator；訂閱耗盡即用 agy Opus5.5 High、暫不用預測 AI credits；固定 UTC 11/21 00:30 回原 Carbon，新呼叫選模型，在途自然完成。保留 Gemini 邏輯槽／每週200與根用量；實際模型家族、CLI、官方桶另記，留言揭露替代來源。D157 是 D141 預測槽歸屬的明確例外，無第四票、無憑證轉移、無購買或人工讀取開放題輸出。新備援隔離驗證、完整回歸及獨立 agy Claude 審查後，仍須 Louis 明示接受本次代替無額度的 Gemini 審查（D107 A4 單案例外，原文及採用紀錄在本案 operations），才可持七鎖套用；實證見 `docs/tasks/D157-AGY-ROUTING.md`。 |
+| D158 | 2026-11-18（台北） | Louis 指示 GPT 預測線使用 GPT-6.2 Astra，並說明「這種換設定應該是不用審查了」。沿用現有權限與預算的模型設定切換可直接驗證後套用。兩層採用官方 CLI ID `gpt-6.2-astra`，第 1 層 medium、第 2 層 high。 | 以當週已登記的 D157 為來源接續第 5 段；此段限 D158 作為末段，保存同一週用量與上限。 |
+| D159 | 2026-11-19（台北） | Louis 審閱外部「預測 Bot 模型配置筆記」的 Claude／GPT（`gpt-6.2-astra` ultra）雙審結論後，指示「好，安排第 1 項離線回測」 | 新增唯讀工具 `agg_backtest_v1`（`src/agg_backtest.py`），以已結算二元題實際送出整合的凍結輸入，重算 R0 `agg_v1`、R1 逐線截斷後 log-odds 平均、R2 三線中位數、R3 算術平均，報平均 log score、Brier、對 R0 的成對差（含 spot peer score 換算）與同步 bootstrap 95% 區間；未滿 30 題只描述（§4.3）。候選與指標於執行前登記於 `docs/tasks/D159-AGG-BACKTEST.md`。不改預測行為、設定、prompt 或模型；未結算題目內容不得輸出（硬性規則 2）。GPT 實作、Claude 審查。經 GPT r1～r5 審查修正後，選樣改用 `score.py` 並依設定分段，CLI 全程持有 `resolve.lock`；Louis 決定於 r5 修正後結案。首次結果 8 題只描述，`agg_v1` 不變（詳見 D159 專檔）。 |
+| D160 | 2026-12-01（台北） | Louis：「接下來就恢復機器人題的作答 記住 模型改用 gemini neon high/xhigh gpt 6.2 astra xhigh/ultra」。依 D158，本類模型設定切換免獨立審查。 | 機器人 Gemini 兩層採 Neon high／xhigh，GPT 採 GPT-6.2 Astra xhigh／ultra；格式修復沿用原嘗試的模型與強度，含切換前已開始、跨週期恢復的 D158 修復。四組非比賽實機隔離驗收均通過後，主持人持七鎖核對原檔及在途工作，以 `PLAN D160` 登記當週接續段。依 §9 保留同週用量、上限與週界。 |
+| D161 | 2026-12-08（台北） | Louis 詢問近況時，主持人回報自 UTC 12-04 起 cycle 送出步驟常撞上 300 秒上限（12-05～12-07 每日約 100～155 次），aggregate 到確認送出由約 4 分鐘拉長為 15～69 分鐘；Louis 指示「那妳直接修掉吧」。 | `submit_v13`：送出程式在同一輪內，依檔案狀態（裝置、inode、大小、mtime）快取 append-only 帳冊的解析結果，並依 intent 建立歷史索引；先取檔案狀態再讀檔，因此其他程序在中途追加時，最多只會多重讀一次，不會讀到過期資料。送出、重送、對帳、讀回與前檢的規則全部不變，`SUBMIT_TIMEOUT_S`、cycle 時限與預測行為也不變。原因是每輪約重讀 `submissions.jsonl`（5.7 MB）2,900 次。以真實帳冊副本搭配離線假連線比對，新舊版輸出除新產生的 intent ID 外完全相同，耗時由 103.7 秒降為 2.1 秒。完整離線測試 3942 passed，另新增 5 項快取回歸測試。依 Louis 直接指示，由 Claude 實作並持 `submit.lock` 原子套用，未經另一模型獨立審查。47077 的 `unknown` 對帳與已關閉題目的處理不在本次範圍。 |
+| D162 | 2026-12-08（台北） | 專案根目錄由 `/Users/ucchengg/forecast-lab` 搬到 `/Users/ucchengg/projects/forecast-lab` 後，Louis 詢問運作狀況，並表示 TG 沒有用處、要求完全拔除。主持人回報：TG 常駐程式持續佔用約 100% CPU；每輪前檢因帳冊存有舊絕對路徑而出現 `autoload_unclosed` 警告，前檢因此提早結束。Louis 選擇：不保留本機 `project_control.py status`；修正舊路徑並請 Gemini 盤點；刪除 `.env` 的 TG 設定；D153～D162 一起提交。 | 移除 Telegram 工作對話、本機進度查詢與發布、決策板、手機開發續作、`cycle_monitor` 與 `ops_report`，排程只保留 `org.forecast-lab.cycle`。UTC 2026-12-08 約 13:05，主持人以 `telegram_bot.py uninstall` 停止並移除 LaunchAgent，並從 `.env` 刪除三行 TELEGRAM 設定；`data/team_chat/`、`data/telegram_events.jsonl` 保留為歷史。`autoload.unclosed` 改為核對 manifest 絕對路徑的末四段，只讀取現址紀錄。Gemini（`gemini-4-neon-high`，finish-only）唯讀盤點舊路徑：會影響現行運作的只有此處；其餘 7 處恢復流程只在搬移時有未完成作業才會受影響，搬移當下為 0 筆，本次不修改。之後搬移專案前，須先確認沒有未完成的作業。預測行為不變。GPT 實作、Claude 審查。 |
+
 ## 16. 變更紀錄
+
+- **v1.116**（2026-12-08）：D162 移除 `telegram_bot`、`project_control`、`cycle_monitor`、`flab.team_chat`、`flab.team_runner`、`flab.dev_runner`、`flab.dev_tasks`、`flab.ops_report` 與 Telegram LaunchAgent。`autoload.unclosed` 改比對 manifest 絕對路徑的末四段，僅讀取現址紀錄，修正搬移後已結案 run 的誤判。預測行為不變。完整離線測試 3808 passed、2 skipped（沙盒限制本機 IPv4／IPv6 socket 綁定）。規格見 `docs/tasks/D162-TG-REMOVAL.md`，Gemini 舊路徑盤點報告在 `data/operations/d162-tg-removal-20261208/`。
+- **v1.115**（2026-12-08）：D161，`submit_v13` 在同一輪內依檔案狀態快取送出帳冊與讀回帳冊，並依 intent 建立歷史索引，修正每輪重讀約 2,900 次帳冊造成的送出步驟逾時。送出規則、時限與預測行為不變；新增 `tests/test_d161_submit_cache.py`。套用紀錄與舊版備份在 `data/operations/d161-submit-cache-20261208/`。
+- **v1.114**（2026-12-01）：D160，§3.4、§5.3、§7.7、§9 同步 `run_config_v8` 與設定接續。Neon 加入後端標籤核對與 Gemini 額度桶判斷，保留既有路由事件、Opus 備援期限及 1800 秒逾時。部署以四組實機 PASS 及持鎖登記為準，詳見 `docs/tasks/D160-NEON-ASTRA.md`。
+- **v1.113**（2026-11-19）：D159，§4.2 追加兩項事先登記的二元題候選整合規則（逐線截斷後 log-odds 平均、三線中位數），新增唯讀離線回測工具 `agg_backtest_v1` 的規格 `docs/tasks/D159-AGG-BACKTEST.md`。預測行為與設定不變。
+- **v1.112**（2026-11-18）：D158，`run_config_v7`。兩層 GPT 預測及其格式修復使用新模型。Codex 的受限目錄關閉此型號的額外實驗工具，保留預測搜尋與讀頁；D157 的排程依同一設定與舊事件接續。
+
+- **v1.111**（2026-11-17）：D157，`run_config_v6`／`agy_routing_v1`，Gemini 主模型保留 Carbon medium／high（Louis 最後確認），訂閱耗盡暫以官方 agy Opus5.5 High 至台北11/21 08:30；官方 CLI 維持1.4.12，Orchestrator 不啟用。新增固定設定與模型核對、官方額度分組、同槽記帳與等待重評、開始／完成模型來源、私人留言標籤同步。D151/D152 的 config handoff 加入 D157 授權且不擴大鏈長，quota policy 與原週界保持。完整離線3871項及Opus實機29項通過；獨立Claude技術審查PASS，Gemini無額度及本次代審採用、部署結果見 D157 專檔。
+
+- **v1.110**（2026-11-17）：D156，`quota_policy_v8` → `quota_policy_v9`、`budget_handoff_v8`、`advisory_v2` → `advisory_v3`；修正已授權 credits 被缺漏訂閱 reset 誤擋，新增手動缺線補全與一次 Gemini 英文編輯及共用用量帳。保留正常週界、根用量、每線 200、22 次預留、模型／研究 prompt／工具隔離及人類手動提交。部署與本題研究結果見 `docs/tasks/D156-ADVISORY-CREDITS.md`。
+
+- **v1.109**（2026-11-17，台北）：D155，GPT 每週次數上限 130 → 200，`quota_policy_v8`／`budget_handoff_v7` 以獨立明確授權接續 D154。其餘政策與歷史契約不變；Gemini AI credits 相容新版本，正常續週保留三線各 200。Claude 最小可用性驗證另存實際證據；見 D155-GPT-CAP.md。
+
+- **v1.108**（2026-11-17，台北）：D154，Claude 專案每週次數上限 130 → 200，`quota_policy_v7`／`budget_handoff_v6` 允許唯一明確的 Claude 上限接續，保留根用量與截止。Gemini AI credits 選項相容新政策版本；其他線上限、模型、prompt、token／並行、優先序、提交與官方額度退避均不變。詳細驗證與套用見 D154-CLAUDE-CAP.md。
+
+- **v1.107**（2026-11-17，台北）：D153，`quota_policy_v5` → `quota_policy_v6`，開放 Gemini 官方 CLI 訂閱耗盡後的既有 AI credits 備援；預測兩層與格式修復明確傳遞帳務選項，更新准入／排程重評與餘額紀錄，以 `budget_handoff_v5` 接續 live 窗口，歷史次數持續累計。正式模型、prompt、工具權限、整合、每週嘗試與 token 上限不變。詳細測試／套用結果見 `docs/tasks/D153-AI-CREDITS.md`。
 
 - **v1.106**（2026-11-14，台北）：D152，三線第 1／2 層預測逾時放寬為 1800 秒（原 600／1200 秒；格式修復維持 300 秒）。`config/run_config_v2.json` 內容升為 `run_config_v5`（物件雜湊 `a2363599cc121add356b4f41236bf47abbfae455f12a8beb996fafd007838528`、原始檔 SHA-256 `a8f4d85e78e08d8719664c76d9088276a623cef7d082876885ee6594b57a9519`）；§7 逾時條文同步。`src/escalate.py` 允許 `run_config_v5`；`src/budget_handoff.py` 新增 `CONFIG_HANDOFF_AUTHORIZATIONS`（`PLAN D151`／`PLAN D152`）。新增 `tests/test_d152_forecast_timeouts.py` 與 `tests/conftest.py::legacy_forecast_timeouts`，更新 `test_autoload`、`test_autoload_maintenance`、`test_budget`、`test_config`、`test_coverage_sim`、`test_cycle`、`test_m3_integration`、`test_reconcile` 與兩份保護雜湊 fixture；隔離副本完整離線回歸 3731 passed／0 failed。UTC `2026-11-13T17:56:41.870Z` 持 7 把鎖原子套用並登記 `d152_forecast_timeouts_20261113`（`campaign_sha256` `da52e79db6977d026f77e04dd8ec39cf021ef8423e9b9bf78b15a423faae2144`、`live_window_sha256` `2e7644376618ca0906856252f10d1ae11029f262b66fc84b37393b0dbeb2edc3`，`accounting_start` 維持 `2026-11-10T04:00:00.000Z`），更新 `config/cycle_campaign.json` 與 `config/submit_mode.json`（備份與 manifest 存於 `data/operations/d152-forecast-timeouts-20261113/`）。模型、prompt、整合公式、預算上限與送出規則不變。
 

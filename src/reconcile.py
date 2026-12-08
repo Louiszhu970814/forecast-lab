@@ -186,11 +186,11 @@ def run(ctx: F.Context, snapshot: dict[str, Any], *,
         def gates() -> None:
             if reason := F.eligible(snapshot, ctx.cfg, ctx.now()):
                 raise F.QuestionDone(reason)
-            if stop := F.line_stopped(ctx.line_status_log, ctx.player, ctx.forecasts_log, now=ctx.now()):
+            if stop := F.line_stopped(ctx.line_status_log, ctx.player, ctx.forecasts_log, now=ctx.now(), cfg=ctx.cfg):
                 raise F.LineStop(stop["reason"])
             for r in _read(ctx.forecasts_log):
                 if r.get("player") == ctx.player and r.get("quota_retry_at_utc") \
-                        and ctx.now() < parse_iso(r["quota_retry_at_utc"]):
+                        and ctx.now() < parse_iso(r["quota_retry_at_utc"]) and not F.AR.supersedes_quota_wait(ctx.cfg, ctx.forecasts_log.parent, ctx.now(), r):
                     raise F.LineStop("quota_exhausted: fixed backoff still active")
 
         try:

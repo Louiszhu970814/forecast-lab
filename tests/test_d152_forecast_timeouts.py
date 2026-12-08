@@ -59,7 +59,14 @@ def _successor(source: dict, campaign_id: str, start, run_config: dict, authoriz
 
 def test_run_config_v5_changes_only_forecast_timeouts() -> None:
     cfg = load_run_config()
-    assert cfg["version"] == "run_config_v5"
+    assert cfg["version"] == "run_config_v8"
+    cfg = copy.deepcopy(cfg)
+    for tier, effort in (("tier1", "medium"), ("tier2", "high")):
+        cfg["players"]["gpt"][tier].update(model="gpt-6-astra", effort=effort)
+    cfg.pop("agy_routing")
+    cfg["_notes"].pop("agy_routing")
+    cfg["players"]["gemini"]["tier1"].update(model="gemini-4-carbon-medium", effort="medium")
+    cfg["players"]["gemini"]["tier2"].update(model="gemini-4-carbon-high", effort="high")
     assert cfg["timeouts_s"] == {"tier1": 1800, "tier2": 1800, "repair": 300}
     assert "1800" in cfg["_notes"]["forecast_timeouts"]
     # Reverting only the version, timeouts and the D152 note reproduces the approved D151 object.
@@ -147,3 +154,27 @@ def test_d152_handoff_rejects_invalid_successors(tmp_path: Path, monkeypatch: py
     with pytest.raises(ValueError):
         C.register(tmp_path, d152, now=lambda: D152_START)
     assert len(read_complete(tmp_path / "continuous_campaigns.jsonl")) == before
+
+
+def test_d158_can_finish_a_full_d157_window_without_extending_other_chains():
+    root = _base_v11_campaign(old_run_hash="1" * 64, cap=200)
+    rows = [{"campaign": root, "sha256": hash_obj(root)}]
+    previous = root
+    for i, decision in enumerate(("D151", "D152", "D151", "D157", "D158"), 1):
+        identity = "d157_agy_routing_20261117" if decision == "D157" else f"step-{i}"
+        campaign = _successor(previous, identity, START + timedelta(hours=i),
+                              {"revision": i}, f"PLAN {decision}")
+        if decision == "D158":
+            ordinary = copy.deepcopy(campaign)
+            ordinary["budget_handoff"]["authorization"] = "PLAN D152"
+            with pytest.raises(ValueError, match="link bound"):
+                H.ancestors(ordinary, rows)
+        assert H.ancestors(campaign, rows)[-1] == root
+        rows.append({"campaign": campaign, "sha256": hash_obj(campaign)})
+        previous = campaign
+    later = _successor(previous, "later", START + timedelta(hours=6), {"revision": 6}, "PLAN D152")
+    with pytest.raises(ValueError, match="terminal"):
+        H.ancestors(later, rows)
+    rows[0]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="intact registered"):
+        H.ancestors(previous, rows)

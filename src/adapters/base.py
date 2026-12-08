@@ -40,12 +40,17 @@ class AdapterRequest:
     model: str
     effort: str
     timeout_s: int
+    allow_ai_credits: bool = False
 
     def __post_init__(self) -> None:
         if self.player not in PLAYERS:
             raise ValueError(f"unknown player: {self.player!r}")
         if self.profile not in PROFILES:
             raise ValueError(f"unknown profile: {self.profile!r}")
+        if type(self.allow_ai_credits) is not bool:
+            raise ValueError("allow_ai_credits must be boolean")
+        if self.allow_ai_credits and (self.player != "gemini" or self.profile == "acceptance"):
+            raise ValueError("AI credits are authorized only for Gemini forecast profiles")
         if self.timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
 

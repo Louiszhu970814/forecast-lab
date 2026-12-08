@@ -277,18 +277,22 @@ class Budget:
                     reason = "tier2_tokens_unknown"
             argon_estimate, argon_remaining, reset = None, None, None
             quota_info = {}
+            credit_fallback = False
             if player == "gemini":
                 before = next((r for r in reversed(snapshots) if r.get("attempt_id") == aid and r.get("when") == "before"), None)
+                credit_fallback = quota.credits_available(before, self.policy, self.now())
                 buckets = quota.argon_buckets(before)
                 bucket = buckets.weekly or {}
                 quota_info = {"quota_layout": buckets.layout, "quota_weekly_bucket": bucket.get("id")}
                 argon_remaining, reset = bucket.get("remaining_fraction"), bucket.get("reset_time")
-                valid = buckets.layout != "unknown" and before and quota.credits_ok(before) and not before.get("stale")
+                valid = buckets.layout != "unknown" and before and quota.credits_ok(before, policy=self.policy) and not before.get("stale")
                 try:
                     valid = valid and 0 <= (self.now() - parse_iso(before["taken_at"])).total_seconds() <= FS.SNAPSHOT_MAX_AGE_S \
                         and self.now() < parse_iso(reset)
                 except (TypeError, KeyError, ValueError):
                     valid = False
+                if credit_fallback:
+                    valid = True  # Fresh /credits does not depend on subscription reset times (D156).
                 if not valid or not isinstance(argon_remaining, (float, int)) or isinstance(argon_remaining, bool) \
                         or not math.isfinite(argon_remaining) or not 0 <= argon_remaining <= 1:
                     reason = quota.UNKNOWN_LAYOUT_REASON if buckets.layout == "unknown" else "untrusted_argon_snapshot_or_reset"
@@ -309,7 +313,7 @@ class Budget:
                                   argon_estimate_calls=estimate_calls)
                 protected_quota = min(protected * first_estimate, FS.TIER1_QUOTA_RESERVE_CAP)
                 quota_info["protected_quota"] = protected_quota
-                if valid and argon_remaining - argon_estimate - protected_quota < 1 - self.policy["players"][player]["weekly_cap"]:
+                if valid and not credit_fallback and argon_remaining - argon_estimate - protected_quota < 1 - self.policy["players"][player]["weekly_cap"]:
                     reason = "argon_personal_or_tier1_reserve"
             if tier == 2:
                 paused = next((r for r in reversed(events) if r["type"] == "budget_upgrade_stop"
@@ -333,12 +337,13 @@ class Budget:
                 quota_info.update(info)
                 if buckets.five_hour:
                     quota_info["quota_5h_estimate_samples"] = samples_5h
-                if reason is None and wait_reason:
+                if reason is None and wait_reason and not credit_fallback:
                     reason = wait_reason
             if player == "gemini" and buckets.layout == "unknown":
                 reason = quota.UNKNOWN_LAYOUT_REASON
             decision = {"allowed": reason is None, "decision_id": new_id("budget"), "reason": reason,
                         "version": VERSION, "player": player, "tier": tier, "question_id": qid, "attempt_id": aid,
+                        "quota_policy_version": self.policy.get("version"), "ai_credits_fallback_available": credit_fallback,
                         "weekly_attempts_used": used, "weekly_attempt_cap": cap, "protected_attempts": protected,
                         "token_baseline": base_tokens, "token_limit": limit_tokens, "token_estimate": estimate_tokens,
                         "argon_estimate": argon_estimate, "argon_remaining": argon_remaining, "argon_reset_at": reset, **quota_info}

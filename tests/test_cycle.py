@@ -261,7 +261,7 @@ def test_window_and_caps_are_frozen(tmp_path):
 
 
 def test_registered_caps_respect_quota_policy_ceilings(tmp_path):
-    ceilings = {"claude": 130, "gpt": 130, "gemini": 200}
+    ceilings = {"claude": 200, "gpt": 200, "gemini": 200}
     for player in ceilings:
         cfg = policy()
         cfg["weekly_attempt_caps"] = {**ceilings, player: ceilings[player] + 1}
@@ -320,9 +320,8 @@ def test_tree_cleanup_includes_detached_children(monkeypatch):
 def test_launchd_templates():
     root = Path(__file__).resolve().parents[1] / "launchd"
     configs = {p.stem.rsplit(".", 1)[-1]: plistlib.loads(p.read_bytes()) for p in root.glob("*.plist")}
-    assert set(configs) == {"cycle", "telegram"}
+    assert set(configs) == {"cycle"}
     assert configs["cycle"]["StartInterval"] == 60
-    # Forecast cycle uses run.sh/caffeinate; Telegram has its own resident service.
     assert configs["cycle"]["ProgramArguments"][:3] == ["/usr/bin/caffeinate", "-i", "/bin/sh"]
 
 
@@ -778,14 +777,3 @@ def test_callback_attention_survives_clean_final_submit(setup_cycle):
     rec = run(submit=lambda *a: next(results))
     assert rec['status'] == 'attention'
     assert rec['steps']['on_finalized']['calls'][0]['submit']['statuses'] == {'unknown': 1}
-
-
-def test_ops_report_recognizes_attention(tmp_path):
-    import json
-    from flab.ops_report import status_text
-    (tmp_path / 'config').mkdir()
-    (tmp_path / 'config/submit_mode.json').write_text(json.dumps({'mode': 'trial'}))
-    (tmp_path / 'config/players_enabled.json').write_text(json.dumps(dict.fromkeys(C.PLAYERS, True)))
-    append_record(tmp_path / 'data/cycles.jsonl', {'status': 'attention', 'finished_at': to_iso(NOW), 'secret': 'DO NOT DISPLAY'})
-    text = status_text(tmp_path, now=NOW)
-    assert 'attention' in text and 'DO NOT DISPLAY' not in text

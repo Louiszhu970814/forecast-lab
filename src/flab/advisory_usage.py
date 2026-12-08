@@ -18,8 +18,8 @@ def usage(root):
             raise ValueError("invalid advisory usage identity")
         parse_iso(row.get("at"))
         if row.get("type") == "advisory_admitted":
-            keys = V2_ADMITTED_KEYS if row.get('version') == 'advisory_v2' else ADMITTED_KEYS
-            if row.get('version') == 'advisory_v2' and (set(row) != keys or
+            keys = V2_ADMITTED_KEYS if row.get('version') in ('advisory_v2', 'advisory_v3') else ADMITTED_KEYS
+            if row.get('version') in ('advisory_v2', 'advisory_v3') and (set(row) != keys or
                     not isinstance(row.get('request_id'),str) or not row['request_id'] or
                     not isinstance(row.get('content_hash'),str) or not row['content_hash'] or
                     (row.get('update_reason') is not None and not isinstance(row['update_reason'],str))):

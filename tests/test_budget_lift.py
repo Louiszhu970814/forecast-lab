@@ -198,6 +198,8 @@ def test_gemini_quota_guards_remain_after_lift(ledger, problem, reason):
     row.update(type="quota_snapshot", attempt_id="new", when="before", taken_at=to_iso(NOW))
     row["buckets"].pop(quota.ARGON_BUCKET_ID)
     if problem == "credits":
+        ledger.policy["version"] = "quota_policy_v5"
+        ledger.policy["players"]["gemini"].update(credits_must_be_zero=True, ai_credits_fallback=False)
         row["remaining_credits"] = 1
     elif problem == "weekly":
         row["buckets"][quota.GEMINI_WEEKLY_BUCKET_ID]["remaining_fraction"] = .01

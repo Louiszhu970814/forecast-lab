@@ -108,7 +108,10 @@ def test_per_question_token_estimate_reserves_remaining_capacity(ledger):
 @pytest.mark.parametrize("change", ["missing", "credits", "stale", "old", "reset", "nan"])
 def test_gemini_requires_trustworthy_current_usage(ledger, change):
     kw = {}
-    if change == "credits": kw["remaining_credits"] = 1
+    if change == "credits":
+        kw["remaining_credits"] = 1
+        ledger.policy["version"] = "quota_policy_v5"
+        ledger.policy["players"]["gemini"].update(credits_must_be_zero=True, ai_credits_fallback=False)
     if change == "stale": kw["stale"] = True
     if change == "old": kw["taken_at"] = to_iso(NOW - timedelta(minutes=2))
     if change != "missing":
