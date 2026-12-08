@@ -1,4 +1,4 @@
-"""Offline paired backtest of the four binary aggregation rules registered in D159."""
+"""Offline D159 binary backtest and D163 paired evaluation of submitted agg_v2 vs its shadow."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,6 @@ import tempfile
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from statistics import median
 
 import aggregate
 import score
@@ -24,8 +23,10 @@ RULES = ("R0", "R1", "R2", "R3")
 COMPARISON_TOLERANCE = 1e-12
 STAGES = ("tier1", "tier2", "deadline_fallback")
 REPORT_DIR = score.DEFAULT_REPORTS_DIR / "backtest"
-SCOPE_NOTE = ("Each rule uses the same submitted inputs. Changing the tier 1 aggregate could "
-              "change escalation decisions, so these differences do not estimate a season-wide effect.")
+SCOPE_NOTE = ("Each rule uses the same submitted inputs. For agg_v1 segments R0 was deployed; "
+              "for agg_v2 segments R2 was deployed and R0 is the recorded shadow. "
+              "D163 keeps escalation decisions on the legacy calculation. "
+              "These paired differences do not estimate a season-wide effect.")
 
 
 def rule_probabilities(probabilities: list[float]) -> dict[str, float]:
@@ -38,15 +39,10 @@ def rule_probabilities(probabilities: list[float]) -> dict[str, float]:
     def clip(p):
         return min(0.98, max(0.02, p))
 
-    def log_odds_mean(values):
-        z = math.fsum(aggregate.logit(p) for p in values) / len(probabilities)
-        # Use the same two branches as aggregate.combine for the R0 consistency check.
-        p = 1 / (1 + math.exp(-z)) if z >= 0 else math.exp(z) / (1 + math.exp(z))
-        return clip(p)
-
-    baseline = log_odds_mean(probabilities)
-    return {"R0": baseline, "R1": log_odds_mean(clip(p) for p in probabilities),
-            "R2": clip(median(probabilities)) if len(probabilities) == 3 else baseline,
+    deployed_rules = aggregate.binary_rule_probabilities(probabilities)
+    return {"R0": deployed_rules["agg_v1"],
+            "R1": aggregate.binary_rule_probabilities([clip(p) for p in probabilities])["agg_v1"],
+            "R2": deployed_rules["agg_v2"],
             "R3": clip(math.fsum(probabilities) / len(probabilities))}
 
 
@@ -117,7 +113,8 @@ def _evaluate_question(question, aggregates, attempts):
     if (agg.get("type", "aggregate") != "aggregate" or agg.get("question_id") != qid
             or agg.get("question_snapshot_id") != sid):
         return None, "invalid_or_unready_submitted_aggregate"
-    if agg.get("aggregation_version") != "agg_v1":
+    version = agg.get("aggregation_version")
+    if version not in ("agg_v1", "agg_v2"):
         return None, "unsupported_aggregation_version"
     if not ids or len(ids) > 3:
         return None, "missing_or_inconsistent_aggregate_input_provenance"
@@ -144,13 +141,27 @@ def _evaluate_question(question, aggregates, attempts):
         tiers.append(tier)
 
     values = rule_probabilities(probs)
-    if abs(values["R0"] - agg["probability"]) > 1e-9 + COMPARISON_TOLERANCE:
-        return None, "r0_probability_mismatch"
+    if version == "agg_v1":
+        if abs(values["R0"] - agg["probability"]) > 1e-9 + COMPARISON_TOLERANCE:
+            return None, "r0_probability_mismatch"
+    else:
+        if abs(values["R2"] - agg["probability"]) > 1e-9 + COMPARISON_TOLERANCE:
+            return None, "r2_probability_mismatch"
+        shadow = agg.get("shadow_aggregates")
+        if not isinstance(shadow, dict) or not aggregate.probability(shadow.get("agg_v1")) \
+                or not 0.02 <= shadow["agg_v1"] <= 0.98:
+            return None, "missing_or_invalid_agg_v1_shadow"
+        if abs(values["R0"] - shadow["agg_v1"]) > 1e-9 + COMPARISON_TOLERANCE:
+            return None, "agg_v1_shadow_mismatch"
+        # Score the actual submitted probability (already bound to the frozen payload by score.py)
+        # and the recorded shadow, not a newly simulated pair.
+        values["R2"], values["R0"] = agg["probability"], shadow["agg_v1"]
     stage = "tier2" if 2 in tiers else "tier1"
     if agg.get("fallback_version") == aggregate.FALLBACK_VERSION:
         stage = "deadline_fallback"
     scores = {rule: score.score_binary(p, outcome) for rule, p in values.items()}
     return {"question_id": qid, "submitted_aggregate_id": agg_id, "config_segment": question["config_segment"],
+            "aggregation_version": version,
             "event_cluster_id": question["event_cluster_id"], "outcome": outcome,
             "input_count": len(probs), "stage": stage,
             "probabilities": values, "log_scores": {k: v["log_score"] for k, v in scores.items()},

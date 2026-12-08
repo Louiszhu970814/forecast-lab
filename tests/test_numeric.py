@@ -123,6 +123,26 @@ def test_linear_uniform_log_inverse_and_nonfixed_open_anchors():
     assert cdf[0] > .1 and cdf[-1] < .9
 
 
+@pytest.mark.parametrize("kind,zero", [("numeric", None), ("numeric", -10.),
+                                        ("numeric", 110.), ("discrete", None)])
+@pytest.mark.parametrize("open_lower,open_upper", [(True, False), (False, True), (True, True)])
+def test_d163_open_bound_percentiles_contribute_exact_tail_mass(kind, zero, open_lower, open_upper):
+    snap = snapshot(kind, n=20, zero_point=zero, open_lower_bound=open_lower,
+                    open_upper_bound=open_upper)
+    # Each open bound is halfway between p10/p25 or p75/p90 in scaled units.
+    # Hence exactly 17.5% of the distribution belongs to each open tail.
+    us = [-.2, -.1, .1] if open_lower else [.05, .1, .25]
+    us += [.5]
+    us += [.9, 1.1, 1.2] if open_upper else [.75, .9, .95]
+    percentiles = values(snap, us)
+    fields = N.cdf_fields(percentiles, snap)
+    cdf = fields["continuous_cdf"]
+    assert fields["percentiles"] == percentiles  # no silent conversion/clipping
+    assert cdf[0] == pytest.approx(.175 if open_lower else 0.)
+    assert 1 - cdf[-1] == pytest.approx(.175 if open_upper else 0.)
+    assert N.validate_cdf(cdf, snap) == cdf
+
+
 @pytest.mark.parametrize("change", [
     {"range_min": None}, {"range_max": float("inf")}, {"range_min": 100},
     {"zero_point": 0}, {"zero_point": 50}, {"zero_point": float("nan")},

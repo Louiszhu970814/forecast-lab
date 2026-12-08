@@ -57,6 +57,54 @@ def test_binary_extreme_inputs_are_not_clipped_before_averaging():
     assert rec["probability"] == pytest.approx(want)
 
 
+@pytest.mark.parametrize("ps", [(.10, .20, .999), (.001, .003, .7), (.3, .991, .999),
+                                (.10,), (.001,), (.999,), (.2, .8), (.001, .999), (.4, .4, .4)])
+def test_d163_matches_d159_rules_and_records_shadow(ps):
+    from agg_backtest import rule_probabilities
+
+    expected = rule_probabilities(list(ps))
+    rows = [answer(player, p) for player, p in zip(A.PLAYERS, ps)]
+    for stage in ("tier1", "final"):
+        rec = A.build_aggregate(BIN, rows, stage=stage, now=NOW)
+        assert rec["aggregation_version"] == "agg_v2"
+        assert rec["probability"] == expected["R2"]
+        assert rec["shadow_aggregates"] == {"agg_v1": expected["R0"]}
+        if len(ps) < 3:
+            assert rec["probability"] == rec["shadow_aggregates"]["agg_v1"]
+        else:
+            assert rec["before_clipping_or_smoothing"] == sorted(ps)[1]
+    if ps == (.10, .20, .999):
+        assert expected["R2"] == .20
+
+
+def test_d163_three_line_final_with_tier2_replacement_and_empty_shadow():
+    attempts = [answer("claude", .15), answer("gemini", .20), answer("gpt", .999)]
+    attempts.append(answer("gemini", .35, tier=2, aid="g2", input_attempt_ids=[r["attempt_id"] for r in attempts]))
+    assert A.build_aggregate(BIN, attempts)["probability"] == .20
+    final = A.build_aggregate(BIN, attempts, stage="final")
+    assert final["probability"] == .35
+    assert final["shadow_aggregates"] == {"agg_v1": A.binary_rule_probabilities([.15, .35, .999])["agg_v1"]}
+    assert A.build_aggregate(BIN, [])["shadow_aggregates"] == {"agg_v1": None}
+
+
+def test_d163_market_disagreement_and_other_escalation_are_exactly_unchanged():
+    # Median .20 disagrees with market .50; old log-odds-mean (~.75) also
+    # differs, but by another amount. At a market equal to the old baseline,
+    # escalation should *not* add a market trigger despite the new median.
+    ps = [.10, .20, .999]
+    p_old = A.binary_rule_probabilities(ps)["agg_v1"]
+    rows = [answer(player, p, market_refs=[market(.5), market(p_old)],
+                   escalation_flags=["resolution_ambiguity"])
+            for player, p in zip(A.PLAYERS, ps)]
+    old = E.evaluate(BIN, rows, now=NOW, agg_config=A.config_for_version("agg_v1"))
+    new = E.evaluate(BIN, rows, now=NOW)
+    assert old["probability"] == p_old and new["probability"] == .20
+    assert new["escalation"] == old["escalation"]
+    market_triggers = [t for t in new["escalation"]["triggers"] if t["type"] == "market_disagreement"]
+    assert market_triggers and all(t["market_index"] == 0 for t in market_triggers)
+    assert market_triggers[0]["strength"] == abs(A.logit(p_old) - A.logit(.5))
+
+
 def test_multiple_choice_geometric_mean_and_uniform_smoothing():
     rows = [answer(p={"A": .8, "B": .1, "C": .1}, snapshot=MC),
             answer("gpt", {"A": .1, "B": .8, "C": .1}, snapshot=MC)]
@@ -66,6 +114,8 @@ def test_multiple_choice_geometric_mean_and_uniform_smoothing():
     assert rec["option_probabilities"] == pytest.approx(expected)
     assert math.fsum(rec["option_probabilities"].values()) == pytest.approx(1)
     assert min(rec["option_probabilities"].values()) >= .02 / 3
+    assert rec["aggregation_version"] == "agg_v1" and "shadow_aggregates" not in rec
+    assert A.combine(MC, rows, A.config_for_version("agg_v1")) == A.combine(MC, rows, load_agg_config())
 
 
 def test_order_invariance_and_inputs_are_not_mutated():

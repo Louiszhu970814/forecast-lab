@@ -36,7 +36,7 @@ def test_initial_and_repair_use_numeric_schema_and_provenance(env, enabled, kind
     result, attempts, adapter = env(
         [{"structured": broken}, {"structured": output(snap)}], snap=snap)
     assert result["questions"][0]["outcome"] == "selected"
-    assert [r["prompt_version"] for r in attempts] == [N.PROMPT_VERSION, "repair_numeric_v1"]
+    assert [r["prompt_version"] for r in attempts] == ["forecast_numeric_v2", "repair_numeric_v2"]
     assert [r["validation_status"] for r in attempts] == [V.SCHEMA_FAILED, V.VALID]
     for req in adapter.requests:
         assert req.schema == V.question_schema(snap)
@@ -46,6 +46,25 @@ def test_initial_and_repair_use_numeric_schema_and_provenance(env, enabled, kind
     assert row["percentiles"] == values(snap)
     assert A.input_error(row, snap) is None
     assert row["probability"] is None and row["option_probabilities"] is None
+
+
+@pytest.mark.parametrize("kind", N.TYPES)
+def test_d163_open_boundary_prompt_and_repair_preserve_tail_values(env, enabled, kind):
+    snap = snapshot(kind, n=20, open_lower_bound=True, open_upper_bound=True)
+    out = output(snap, us=[-.2, -.1, .1, .5, .9, 1.1, 1.2])
+    broken = {**out}
+    broken.pop("key_factors")
+    result, attempts, adapter = env([{"structured": broken}, {"structured": out}], snap=snap)
+    assert result["questions"][0]["outcome"] == "selected"
+    assert "Lower bound: open" in adapter.requests[0].prompt
+    assert "Upper bound: open" in adapter.requests[0].prompt
+    assert "strictly inside any closed bound" in adapter.requests[0].prompt
+    assert "place the corresponding tail percentiles beyond that bound" in adapter.requests[0].prompt
+    assert "do not place them beyond it without a reason" in adapter.requests[0].prompt
+    assert "includes percentile values outside an open Lower bound or Upper bound" in adapter.requests[1].prompt
+    assert attempts[-1]["percentiles"] == out["percentiles"]
+    assert attempts[-1]["continuous_cdf"][0] == pytest.approx(.175)
+    assert 1 - attempts[-1]["continuous_cdf"][-1] == pytest.approx(.175)
 
 
 @pytest.mark.parametrize("kind", N.TYPES)
@@ -100,7 +119,8 @@ def test_late_numeric_values_are_kept_separately(env, enabled):
 
 @pytest.mark.parametrize("kind", N.TYPES)
 @pytest.mark.parametrize("changed", [False, True])
-def test_tier2_anonymity_comparison_and_comment(tmp_path, monkeypatch, enabled, kind, changed):
+@pytest.mark.parametrize("frozen_v1", [False, True])
+def test_tier2_anonymity_comparison_and_comment(tmp_path, monkeypatch, enabled, kind, changed, frozen_v1):
     monkeypatch.setattr(R, "load_submit_mode", lambda: {"mode": "local"})
     snap = snapshot(kind, n=20)
     initial = [record(snap, p, audit_event_id=f"aud_{p}_1", attempt_kind="initial",
@@ -111,7 +131,10 @@ def test_tier2_anonymity_comparison_and_comment(tmp_path, monkeypatch, enabled, 
     bundle = R.prepare(snap, initial, audits, player="claude", cfg=load_run_config(),
                        now=NOW, shuffle=lambda seq: seq.reverse())
     data = payload(bundle)
-    assert bundle["prompt_version"] == N.RECONCILE_VERSION
+    assert bundle["prompt_version"] == "reconcile_numeric_v2"
+    assert "strictly inside any closed bound" in bundle["prompt"]
+    assert "place the corresponding tail percentiles beyond that bound" in bundle["prompt"]
+    assert "do not place them beyond it without a reason" in bundle["prompt"]
     assert bundle["tier1_reference"]["percentiles"] == values(snap)
     assert set(data["summaries"][0]) == {"label", *R.SUMMARY_FIELDS, "percentiles"}
     assert "claude" not in bundle["prompt"] and "gpt" not in bundle["prompt"]
@@ -128,13 +151,22 @@ def test_tier2_anonymity_comparison_and_comment(tmp_path, monkeypatch, enabled, 
     for r, aud in zip(initial, audits):
         append_record(ctx.forecasts_log, r)
         append_record(ctx.audits_log, aud)
+    if frozen_v1:
+        # A frozen pre-cutover prompt is still v1, even when executed after D163.
+        with monkeypatch.context() as m:
+            m.setattr(N, "RECONCILE_VERSION", "reconcile_numeric_v1")
+            frozen = R.prepare(snap, initial, audits, player="claude", cfg=load_run_config(),
+                               now=NOW, shuffle=lambda seq: seq.reverse())
+        append_record(tmp_path / "reconciliation_inputs.jsonl", frozen)
     result = R.run(ctx, snap, admit=admit)
     assert result["outcome"] == "selected"
     attempts = read_records(ctx.forecasts_log)
     tier2 = attempts[-1]
     assert tier2["changed_from_tier1"] is changed
     assert tier2["comparison_method"] == "percentile_equality_v1"
-    assert tier2["prompt_version"] == N.RECONCILE_VERSION
+    assert tier2["prompt_version"] == ("reconcile_numeric_v1" if frozen_v1 else "reconcile_numeric_v2")
+    if frozen_v1:
+        assert ctx.adapter.requests[0].prompt == frozen["prompt"]
     agg = A.build_aggregate(snap, attempts, stage="final")
     comment = C.build(snap, agg, [*attempts, agg], read_records(ctx.audits_log))
     assert "Median" in comment["text"] and "widgets" in comment["text"]

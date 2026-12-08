@@ -65,7 +65,7 @@ def publish(root, scheduler, snapshots, queue):
     M3-W1 rejects invalidated snapshots in question_queue.jsonl before submission.
     """
     with transaction(root):
-        attempts, aggregates, events, _ = scheduler.state()
+        attempts, aggregates, events, view = scheduler.state()
         committed = Q.committed_questions(root)
         offered = [a for a in aggregates if a.get("submission_eligible") is True]
         stale = [a["record_id"] for a in offered if a.get("question_snapshot_id") in queue.invalidated
@@ -81,6 +81,41 @@ def publish(root, scheduler, snapshots, queue):
                           not a.get("submission_eligible")), None)
             prior = next((a for a in reversed(offered) if a["question_id"] == qid and
                           a.get("question_snapshot_id") == snap["snapshot_id"]), None)
+            # D163: an uncommitted, already sealed agg_v1 binary final may exist when
+            # the new config is installed (e.g. STOP_SUBMIT). Rebuild from precisely
+            # its old adopted inputs, append a new final/offer, and never rewrite history
+            # or launch another model attempt. Committed questions were skipped above.
+            if snap["question_type"] == "binary":
+                if prior is not None and (prior.get("aggregation_version") != S.A.BINARY_VERSION
+                                          or not S.A.has_binary_shadow(prior)):
+                    rejected.append(prior["record_id"])
+                    prior = None
+                if final is not None and S.A.migration_audit_blocked(final, aggregates, events):
+                    rejected.append(final["record_id"])
+                    continue
+                if final is not None and final.get("status") == "ready" \
+                        and final.get("aggregation_version") == S.A.LEGACY_VERSION:
+                    rebuilt = S.A.build_aggregate(scoped, attempts, stage="final", audit_events=view, now=scheduler.now())
+                    if final.get("fallback") == "salvaged_inputs" and rebuilt["status"] != "ready":
+                        rebuilt = S.A.apply_fallback(rebuilt, scoped, attempts, audit_events=view)
+                    if (rebuilt["status"] != "ready" or rebuilt.get("fallback") != final.get("fallback")
+                            or rebuilt["input_attempt_ids"] != final.get("input_attempt_ids")):
+                        rejected.append(final["record_id"])
+                        continue  # Do not change a sealed question's source attempts.
+                    migrated = {**final, **rebuilt, "supersedes_aggregation_id": final["record_id"]}
+                    try:
+                        S.C.build(scoped, migrated, [*attempts, *aggregates, migrated], events, now=scheduler.now())
+                    except S.C.CommentError:
+                        rejected.append(final["record_id"])
+                        continue
+                    append_record(root / "aggregates.jsonl", migrated)
+                    aggregates.append(migrated)
+                    scheduler._comment(scoped, migrated, attempts, aggregates, events)
+                    final = migrated
+                if final is not None and (final.get("aggregation_version") != S.A.BINARY_VERSION
+                                          or (final.get("status") == "ready" and not S.A.has_binary_shadow(final))):
+                    rejected.append(final["record_id"])
+                    continue  # Unknown or incomplete historical aggregate: never make a fresh offer.
             if prior is not None:
                 if prior.get("fallback") == "salvaged_inputs":
                     try:

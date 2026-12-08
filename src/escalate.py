@@ -88,7 +88,11 @@ def evaluate(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *,
                 rejected_markets.append({"attempt_id": rec["attempt_id"], "market_index": index, "reason": reason})
                 continue
             prices = market["option_probabilities"] if options else {"Yes": market["probability"]}
-            estimates = agg["option_probabilities"] if options else {"Yes": agg["probability"]}
+            # D163: keep the exact pre-change binary market trigger; the new median is
+            # recorded/forecast, not used for deciding whether to launch tier 2.
+            # A legacy agg_v1 record has no shadow; its probability is the agg_v1 value itself.
+            estimates = agg["option_probabilities"] if options else {
+                "Yes": (agg.get("shadow_aggregates") or {}).get("agg_v1", agg["probability"])}
             # Only the exact endpoints are replaced (§3.4); retain near-endpoint prices as reported.
             used = {o: epsilon if p == 0 else 1 - epsilon if p == 1 else p for o, p in prices.items()}
             gaps = {o: abs(logit(estimates[o]) - logit(used[o])) for o in used}

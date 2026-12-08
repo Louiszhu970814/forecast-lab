@@ -1214,3 +1214,127 @@ def test_cli_stdout_is_single_json_counts_only(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert len(output.splitlines()) == 1
     assert json.loads(output) == {'events': 1, 'statuses': {'unknown': 1}}
+
+
+def _d163_legacy_final(e, *, offered, salvaged=False):
+    """Synthetic pre-install ledger, including real legacy comment text."""
+    from flab.ids import new_id
+
+    snap = e["snap"]
+    attempts = [answer(player, p, snapshot=snap, reasoning_summary="Synthetic evidence.")
+                for player, p in zip(A.PLAYERS, [.10, .20, .999])]
+    if salvaged:
+        for row in attempts:
+            row["model_check"] = "mismatch"
+    final = A.build_aggregate(snap, attempts, stage="final", now=NOW,
+                              config=A.config_for_version("agg_v1"))
+    if salvaged:
+        final = A.apply_fallback(final, snap, attempts, config=A.config_for_version("agg_v1"))
+    final.pop("shadow_aggregates")
+    final.update(completion_status="complete_local", scheduler_campaign_id="synthetic", submission_eligible=False)
+    append_record(e["root"] / "questions.jsonl", snap)
+    for rec in attempts:
+        append_record(e["root"] / "forecasts.jsonl", rec)
+    append_record(e["root"] / "aggregates.jsonl", final)
+    if not offered:
+        return final, None
+    offer = {**final, "record_id": new_id("agg"), "submission_eligible": True,
+             "cycle_version": "cycle_v9", "source_aggregate_id": final["record_id"]}
+    comment = C.build(snap, offer, [*attempts, final, offer], [], now=NOW)
+    append_record(e["root"] / "aggregates.jsonl", offer)
+    append_record(e["root"] / "comments.jsonl", comment)
+    return offer, comment
+
+
+def _d163_publish(e):
+    from types import SimpleNamespace
+    import cycle as CY
+    import scheduler as SC
+    from test_scheduler import campaign
+
+    snapshots = {e["snap"]["question_id"]: e["snap"]}
+    scheduler = SC.Scheduler(e["root"], campaign(1), snapshots=lambda: snapshots,
+                             continuous=True, now=lambda: NOW)
+    return CY.publish(e["root"], scheduler, snapshots, SimpleNamespace(invalidated=set(), fallbacks={}))
+
+
+@pytest.mark.parametrize("offered", [False, True])
+def test_d163_migrates_uncommitted_legacy_final_and_sends_only_agg_v2(environment, offered):
+    e = environment
+    old, _ = _d163_legacy_final(e, offered=offered)
+    path = e["root"] / "aggregates.jsonl"
+    before = path.read_bytes()
+    if offered:
+        e["make"]().run()
+        assert not e["transport"].writes and not any(r["status"] == "intent" for r in rows(e))
+    pub = _d163_publish(e)
+    assert len(pub["aggregate_ids"]) == 1 and path.read_bytes().startswith(before)
+    migrated, offer = read_complete(path)[-2:]
+    assert migrated["aggregation_version"] == offer["aggregation_version"] == "agg_v2"
+    assert migrated["input_attempt_ids"] == offer["input_attempt_ids"] == old["input_attempt_ids"]
+    assert offer["probability"] == .20 and offer["shadow_aggregates"] == {"agg_v1": old["probability"]}
+    assert migrated["supersedes_aggregation_id"] == old.get("source_aggregate_id", old["record_id"])
+    assert _d163_publish(e)["aggregate_ids"] == []
+    e["make"]().run()
+    intents = [r for r in rows(e) if r["status"] == "intent"]
+    assert len(intents) == 1 and intents[0]["aggregate_id"] == offer["record_id"]
+    assert "shadow_aggregates" not in intents[0]
+    assert e["transport"].writes[0][1] == [{"question": e["snap"]["question_id"], "probability_yes": .20}]
+
+
+def test_d163_frozen_legacy_intent_and_comment_are_preserved(environment):
+    from flab.ids import new_id
+
+    e = environment
+    old, comment = _d163_legacy_final(e, offered=True)
+    obj = e["make"]()
+    snap, payload = obj._inputs(old, comment, {e["snap"]["snapshot_id"]: e["snap"]})
+    candidate = {"intent_id": new_id("intent"), "mode": "trial", "bot_id": 42,
+                 "aggregate_id": old["record_id"], "comment_id": comment["record_id"],
+                 "question_snapshot_id": snap["snapshot_id"], "snapshot": copy.deepcopy(snap),
+                 **{k: snap.get(k) for k in ("tournament_id", "post_id", "question_id", "options")},
+                 "probability": old["probability"], "option_probabilities": None, "forecast_payload": payload,
+                 "comment_text": comment["text"], "comment_hash": comment["text_sha256"],
+                 "comment_payload": {"on_post": snap["post_id"], "text": comment["text"],
+                                     "is_private": True, "included_forecast": True}, "allow_resubmit": False}
+    obj._event(candidate, "intent")
+    path = e["root"] / "aggregates.jsonl"
+    before = path.read_bytes()
+    assert _d163_publish(e)["aggregate_ids"] == [] and path.read_bytes() == before
+    e["make"]().run()
+    assert [w[0] for w in e["transport"].writes] == ["forecast", "comment"]
+    assert e["transport"].writes[0][1] == payload
+    assert e["transport"].writes[1][1] == candidate["comment_payload"]
+    assert any(r["status"] == "comment_ok" for r in rows(e) if r.get("intent_id") == candidate["intent_id"])
+
+
+@pytest.mark.parametrize("target_kind", ["final", "offer"])
+@pytest.mark.parametrize("after_migration", [False, True])
+def test_d163_direct_legacy_aggregate_audit_must_not_be_laundered(environment, target_kind, after_migration):
+    e = environment
+    old, _ = _d163_legacy_final(e, offered=True)
+    target_id = old["source_aggregate_id"] if target_kind == "final" else old["record_id"]
+    if after_migration:
+        assert len(_d163_publish(e)["aggregate_ids"]) == 1
+    path = e["root"] / "aggregates.jsonl"
+    before = path.read_bytes()
+    append_record(e["root"] / "audits.jsonl", {
+        "type": "audit", "audit_event_id": "synthetic_audit", "target": {"kind": "aggregate", "id": target_id},
+        "audited_at": to_iso(NOW), "question_id": old["question_id"], "audit_flags": ["leak_confirmed"],
+        "audit_reasons": ["Synthetic aggregate-level leak"]})
+    pub = _d163_publish(e)
+    assert not pub["aggregate_ids"] and pub["rejected_aggregate_ids"] and path.read_bytes() == before
+    e["make"]().run()
+    assert not e["transport"].writes and not any(r["status"] == "intent" for r in rows(e))
+
+
+def test_d163_legacy_salvaged_final_preserves_nonleak_input_flags(environment):
+    e = environment
+    old, _ = _d163_legacy_final(e, offered=True, salvaged=True)
+    assert old["fallback"] == "salvaged_inputs" and "model_mismatch" in old["audit_flags"]
+    assert len(_d163_publish(e)["aggregate_ids"]) == 1
+    offer = read_complete(e["root"] / "aggregates.jsonl")[-1]
+    assert offer["probability"] == .20 and offer["fallback"] == "salvaged_inputs"
+    assert offer["audit_flags"] == old["audit_flags"]
+    e["make"]().run()
+    assert e["transport"].writes[0][1] == [{"question": e["snap"]["question_id"], "probability_yes": .20}]

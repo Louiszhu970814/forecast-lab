@@ -20,7 +20,7 @@ T2 = "2026-01-03T00:00:00Z"
 T3 = "2026-01-04T00:00:00Z"
 
 
-def episode(qid, probs=(0.1, 0.2, 0.999), *, outcome=1, tier2=False):
+def episode(qid, probs=(0.1, 0.2, 0.999), *, outcome=1, tier2=False, aggregation_version="agg_v1"):
     """Freeze a production aggregate and payload; no model output or live data is needed."""
     snap = {"type": "question_snapshot", "snapshot_id": f"s{qid}", "question_id": qid, "post_id": 100 + qid,
             "tournament_id": 123, "question_type": "binary", "options": None, "seen_at": T0}
@@ -34,7 +34,11 @@ def episode(qid, probs=(0.1, 0.2, 0.999), *, outcome=1, tier2=False):
         attempts.append({**attempts[0], "attempt_id": f"{qid}-t2", "tier": 2, "prompt_version": "reconcile_v1",
                          "input_attempt_ids":
                          [a["attempt_id"] for a in attempts], "probability": 0.9})
-    agg = aggregate.build_aggregate(snap, attempts, stage="final", now=parse_iso(T0))
+    agg = aggregate.build_aggregate(snap, attempts, stage="final", now=parse_iso(T0),
+                                    config=aggregate.config_for_version(aggregation_version))
+    if aggregation_version == "agg_v1":
+        # Old v1 ledgers predate D163 shadow tracking.
+        agg.pop("shadow_aggregates", None)
     intent = {"type": "submission", "intent_id": f"i{qid}", "question_id": qid,
               "question_snapshot_id": snap["snapshot_id"], "aggregate_id": agg["record_id"],
               "snapshot": snap, "forecast_payload": submit.forecast_payload(snap, agg), "status": "intent", "at": T0}
@@ -99,7 +103,7 @@ def test_exclusion_reasons(tmp_path, fault, reason):
     elif fault == "missing_attempt":
         part["forecasts"].pop(0)
     elif fault == "version":
-        agg["aggregation_version"] = "agg_v2"
+        agg["aggregation_version"] = "agg_unknown"
     elif fault == "ids":
         agg["inputs"].pop()
     elif fault == "snapshot":
@@ -128,6 +132,48 @@ def test_exclusion_reasons(tmp_path, fault, reason):
     assert board["questions"] == []
     assert board["tainted_input_excluded_count"] == int(fault in ("taint", "agg_flag", "agg_audit",
                                                                      "sub_audit", "receipt_flag"))
+
+
+def test_d163_deployed_vs_shadow_pair_and_legacy_segment_separation(tmp_path):
+    old = episode(1)
+    new = episode(2, aggregation_version="agg_v2")
+    write_data(tmp_path, old, new)
+    board = run(tmp_path)
+    assert board["included_count"] == 2 and not board["excluded_counts"]
+    assert board["conclusion_discipline"]["tier"] == "pooled_descriptive_only"
+    assert len(board["by_config_segment"]) == 2
+    row = next(r for r in board["questions"] if r["aggregation_version"] == "agg_v2")
+    stored = new["aggregates"][0]
+    assert row["probabilities"]["R2"] == stored["probability"] == .2
+    assert row["probabilities"]["R0"] == stored["shadow_aggregates"]["agg_v1"]
+    pair = board["by_config_segment"][row["config_segment"]]["paired_vs_R0"]["R2"]
+    assert "|agg_v2|" in row["config_segment"] and pair["count"] == 1
+    delta = math.log(.2) - math.log(stored["shadow_aggregates"]["agg_v1"])
+    assert pair["log_score_delta"]["mean"] == pytest.approx(delta)
+    assert pair["spot_peer_score_delta"]["mean"] == pytest.approx(100 * delta)
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("missing", "missing_or_invalid_agg_v1_shadow"),
+    ("invalid", "missing_or_invalid_agg_v1_shadow"),
+    ("shadow", "agg_v1_shadow_mismatch"),
+    ("r2", "r2_probability_mismatch"),
+])
+def test_d163_rejects_inconsistent_pairs(tmp_path, fault, reason):
+    part = episode(1, aggregation_version="agg_v2")
+    agg = part["aggregates"][0]
+    if fault == "missing":
+        del agg["shadow_aggregates"]
+    elif fault == "invalid":
+        agg["shadow_aggregates"]["agg_v1"] = True
+    elif fault == "shadow":
+        agg["shadow_aggregates"]["agg_v1"] = .6
+    else:
+        agg["probability"] = .5
+        intent = part["submissions"][0]
+        intent["forecast_payload"] = submit.forecast_payload(intent["snapshot"], agg)
+    write_data(tmp_path, part)
+    assert run(tmp_path)["excluded_counts"] == {reason: 1}
 
 
 def test_only_winning_intent_and_its_inputs(tmp_path):

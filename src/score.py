@@ -902,9 +902,40 @@ def evaluate_scoreboard(
             elif tkind == "submission" and isinstance(tid, str):
                 tainted_sub_ids.add(tid)
 
-    attempt_by_id: Dict[str, Dict[str, Any]] = {
-        f["attempt_id"]: f for f in forecasts if isinstance(f.get("attempt_id"), str)
-    }
+    attempt_by_id: Dict[str, Dict[str, Any]] = {}
+    duplicate_attempt_ids: Set[str] = set()
+    for f in forecasts:
+        if isinstance(aid := f.get("attempt_id"), str):
+            if aid in attempt_by_id:
+                duplicate_attempt_ids.add(aid)
+            attempt_by_id[aid] = f
+
+    def _segment_prompt(att: Dict[str, Any]) -> str:
+        """Numeric format repair preserves the distribution of its base prompt.
+
+        Distinguish D163's forecast/reconcile prompt versions even when every
+        selected answer is a repair, including a repair crossing the cutover.
+        Unverifiable lineage is unknown, never guessed from the repair version.
+        Keep non-numeric prompt segmentation unchanged.
+        """
+        pv = str(att.get("prompt_version") or "")
+        if pv not in ("repair_numeric_v1", "repair_numeric_v2"):
+            return pv
+        tier = att.get("tier")
+        expected = (("forecast_numeric_v1", "forecast_numeric_v2") if tier == 1 else
+                    ("reconcile_numeric_v1", "reconcile_numeric_v2") if tier == 2 else ())
+        prev_id = att.get("prev_attempt_id")
+        prev = attempt_by_id.get(prev_id) if isinstance(prev_id, str) else None
+        if (prev is None or prev_id in duplicate_attempt_ids or prev.get("type") != "forecast_attempt"
+                or not all(att.get(k) is not None and att.get(k) == prev.get(k)
+                           for k in ("question_id", "question_snapshot_id", "player", "tier"))
+                or prev.get("prompt_version") not in expected):
+            return "unknown"
+        return str(prev["prompt_version"])
+
+    def _join_segment_prompts(versions: List[str], default: str) -> str:
+        # An unknown repair lineage cannot create a valid mixed-version segment.
+        return "unknown" if "unknown" in versions else ("+".join(versions) if versions else default)
 
     snapshots_by_id: Dict[str, Dict[str, Any]] = {}
     latest_snap_by_qid: Dict[int, Dict[str, Any]] = {}
@@ -1321,14 +1352,14 @@ def evaluate_scoreboard(
             if x is not None and x.get("aggregation_version")
         })
         t1_prompt_set = sorted({
-            str(att.get("prompt_version"))
+            _segment_prompt(att)
             for att in prov_atts
-            if att.get("tier") == 1 and att.get("prompt_version")
+            if att.get("tier") == 1 and _segment_prompt(att)
         })
         t2_prompt_set = sorted({
-            str(att.get("prompt_version"))
+            _segment_prompt(att)
             for att in prov_atts
-            if att.get("tier") == 2 and att.get("prompt_version")
+            if att.get("tier") == 2 and _segment_prompt(att)
         })
         if not t2_prompt_set:
             for agg_cand in (final_agg, raw_final_agg):
@@ -1338,8 +1369,8 @@ def evaluate_scoreboard(
 
         run_cfg_ver = "+".join(run_cfg_set) if run_cfg_set else "unknown"
         agg_ver = "+".join(agg_ver_set) if agg_ver_set else "unknown"
-        t1_prompt_ver = "+".join(t1_prompt_set) if t1_prompt_set else "unknown"
-        t2_prompt_ver = "+".join(t2_prompt_set) if t2_prompt_set else ""
+        t1_prompt_ver = _join_segment_prompts(t1_prompt_set, "unknown")
+        t2_prompt_ver = _join_segment_prompts(t2_prompt_set, "")
 
         series_scores: Dict[str, Optional[Dict[str, float]]] = {}
         submitted_pred: Optional[Dict[str, Any]] = None
@@ -1499,7 +1530,7 @@ def evaluate_scoreboard(
                 rc_s = [str(a["escalation"]["run_config_version"])]
 
             ag_s = [str(a["aggregation_version"])] if a.get("aggregation_version") else []
-            t1_s = sorted({str(f.get("prompt_version")) for f in a_t1_atts if f.get("tier") == 1 and f.get("prompt_version")})
+            t1_s = sorted({_segment_prompt(f) for f in a_t1_atts if f.get("tier") == 1 and _segment_prompt(f)})
 
             # Bind escalation episodes strictly through attempt provenance first;
             # never accept a Tier 2 attempt whose provenance links to a different Tier 1 episode.
@@ -1509,8 +1540,8 @@ def evaluate_scoreboard(
                 and bool(a_t1_ids and (_t2_provenance_ids(f) & a_t1_ids))
                 and (
                     not a.get("reconcile_prompt_version")
-                    or not f.get("prompt_version")
-                    or str(f.get("prompt_version")) == str(a.get("reconcile_prompt_version"))
+                    or not _segment_prompt(f)
+                    or _segment_prompt(f) == str(a.get("reconcile_prompt_version"))
                 )
             ]
             # B5: Tier 2 attempts are bound to an episode only through attempt provenance; unlinked
@@ -1523,11 +1554,11 @@ def evaluate_scoreboard(
             bt = (
                 "+".join(rc_s) if rc_s else "unknown",
                 "+".join(ag_s) if ag_s else "unknown",
-                "+".join(t1_s) if t1_s else "unknown",
+                _join_segment_prompts(t1_s, "unknown"),
             )
             # Never merge distinct Tier 2 reconciliation prompt versions into a synthetic "r1+r2" segment:
             # emit a separate episode tuple per distinct reconciliation prompt version.
-            distinct_t2_pvs = sorted({str(f.get("prompt_version")) for f in matching_t2_atts if f.get("prompt_version")})
+            distinct_t2_pvs = sorted({_segment_prompt(f) for f in matching_t2_atts if _segment_prompt(f)})
             if not distinct_t2_pvs and a.get("reconcile_prompt_version"):
                 distinct_t2_pvs = [str(a["reconcile_prompt_version"])]
             if not distinct_t2_pvs and has_unlinked_t2:
@@ -1545,7 +1576,7 @@ def evaluate_scoreboard(
         uncovered_t2 = [f for f in q_atts if f.get("tier") == 2 and id(f) not in covered_t2_obj_ids]
         t2_groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         for f in uncovered_t2:
-            g_key = (str(f.get("run_config_version") or ""), str(f.get("prompt_version") or ""))
+            g_key = (str(f.get("run_config_version") or ""), _segment_prompt(f))
             t2_groups.setdefault(g_key, []).append(f)
 
         for (rc_val, pv_val), group_t2 in t2_groups.items():
@@ -1574,14 +1605,14 @@ def evaluate_scoreboard(
                 str(f.get("run_config_version")) for f in linked_t1_atts if f.get("run_config_version")
             })
             ag_s = sorted({str(a.get("aggregation_version")) for a in linked_aggs if a.get("aggregation_version")})
-            t1_s = sorted({str(f.get("prompt_version")) for f in linked_t1_atts if f.get("tier") == 1 and f.get("prompt_version")})
+            t1_s = sorted({_segment_prompt(f) for f in linked_t1_atts if f.get("tier") == 1 and _segment_prompt(f)})
             t2_pvs = [pv_val] if pv_val else sorted({
                 str(a.get("reconcile_prompt_version")) for a in linked_aggs if a.get("reconcile_prompt_version")
             })
             bt = (
                 "+".join(rc_s) if rc_s else "unknown",
                 "+".join(ag_s) if ag_s else "unknown",
-                "+".join(t1_s) if t1_s else "unknown",
+                _join_segment_prompts(t1_s, "unknown"),
             )
             if t2_pvs:
                 for t2_v in t2_pvs:
@@ -1681,7 +1712,7 @@ def evaluate_scoreboard(
         att_rc = str(att.get("run_config_version") or "")
         if (att_rc or "unknown") not in seg_rc.split("+"):
             return False
-        att_pv = str(att.get("prompt_version") or "")
+        att_pv = _segment_prompt(att)
         if att.get("tier") == 1:
             if (att_pv or "unknown") not in seg_t1.split("+"):
                 return False

@@ -41,7 +41,7 @@ def test_single_held_back_complete_answer_is_salvaged_and_submittable(snap):
     assert "Deadline fallback" in comment["text"] and comment["fallback"] == "salvaged_inputs"
 
 
-def test_answers_held_back_by_a_check_are_combined_by_agg_v1():
+def test_answers_held_back_by_a_check_are_combined_by_active_aggregation_rule():
     t1 = row(tool_violations=["Bash"])
     t2 = row("gemini", .5, aid="gemini_t2", tier=2, input_attempt_ids=["claude_1"],
              model_check="mismatch", change_reason="Updated after reviewing tier-1 evidence.")
@@ -63,6 +63,21 @@ def test_answers_held_back_by_a_check_are_combined_by_agg_v1():
     long_agg = fallback(BIN, [t1, *long_rows])
     long_comment = C.build(BIN, long_agg, [t1, *long_rows, long_agg], [])
     assert len(long_comment["text"]) <= C.MAX_CHARS and "Reason:" in long_comment["text"]
+
+
+def test_d163_three_salvaged_inputs_use_median_and_record_shadow():
+    rows = [row(player, p, model_check="mismatch") for player, p in zip(A.PLAYERS, [.10, .20, .999])]
+    agg = fallback(BIN, rows)
+    assert agg["aggregation_version"] == "agg_v2" and agg["probability"] == .20
+    assert agg["fallback"] == "salvaged_inputs"
+    assert agg["shadow_aggregates"] == {"agg_v1": A.binary_rule_probabilities([.10, .20, .999])["agg_v1"]}
+    # A historical no-input shell combined under current settings must not keep
+    # legacy aggregation provenance when fallback actually recomputes the result.
+    old_empty = A.build_aggregate(BIN, rows, stage="final", config=A.config_for_version("agg_v1"))
+    upgraded = A.apply_fallback(old_empty, BIN, rows)
+    assert upgraded["aggregation_version"] == "agg_v2" and upgraded["probability"] == .20
+    assert upgraded["aggregation_config_sha256"] == agg["aggregation_config_sha256"]
+    assert upgraded["shadow_aggregates"] == agg["shadow_aggregates"]
 
 
 def test_malformed_incomplete_or_leaked_answers_are_not_salvaged():

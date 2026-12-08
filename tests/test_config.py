@@ -58,6 +58,8 @@ def test_all_actual_config_files_validate() -> None:
     }
 
     agg_cfg = load_agg_config()
+    assert agg_cfg["version"] == "agg_v2"
+    assert agg_cfg["binary"]["method"] == "median_if_three_else_log_odds_mean"
     assert agg_cfg["binary"]["extremizing_factor"] == 1.0
     assert agg_cfg["binary"]["clip"] == [0.02, 0.98]
     assert agg_cfg["multiple_choice"]["smoothing_epsilon"] == 0.02
@@ -91,6 +93,15 @@ def test_all_actual_config_files_validate() -> None:
 
     enabled_cfg = load_players_enabled()
     assert enabled_cfg == {"claude": True, "gemini": True, "gpt": True}
+
+
+@pytest.mark.parametrize("weights", [dict(claude=2, gemini=1, gpt=1), dict(claude=1, gemini=1, gpt=True),
+                                     dict(claude=2, gemini=2, gpt=2), dict(claude=1, gemini=1, gpt=1, other=1)])
+def test_d163_requires_exact_equal_unit_weights(weights):
+    cfg = copy.deepcopy(load_agg_config())
+    cfg["weights"] = weights
+    with pytest.raises(ConfigError, match="weights"):
+        validate_config("agg_v1.json", cfg)
 
 
 def test_synthetic_host_forces_local_submit_mode(tmp_path: Path, tmp_path_factory, monkeypatch: pytest.MonkeyPatch) -> None:

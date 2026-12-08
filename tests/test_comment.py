@@ -27,6 +27,20 @@ def test_comment_is_english_and_exactly_uses_selected_inputs():
     assert result["input_attempt_ids"] == ["claude_1", "gemini_1"] and not result["submission_eligible"]
 
 
+def test_d163_comment_reports_median_not_shadow_and_rebuilds_legacy():
+    rows = [row(player, p) for player, p in zip(("claude", "gemini", "gpt"), (.1, .2, .999))]
+    current = A.build_aggregate(BIN, rows, stage="final")
+    text = C.build(BIN, current, [*rows, current], [])["text"]
+    assert "agg\\_v2" in text and "Median of three model probabilities" in text
+    assert "20\\.00%" in text and "agg\\_v1" not in text and "log odds" not in text
+    changed_shadow = {**current, "shadow_aggregates": {"agg_v1": .666666}}
+    assert C.build(BIN, changed_shadow, [*rows, changed_shadow], [])["text"] == text
+    historical = A.build_aggregate(BIN, rows, stage="final", config=A.config_for_version("agg_v1"))
+    historical.pop("shadow_aggregates", None)
+    old_text = C.build(BIN, historical, [*rows, historical], [])["text"]
+    assert "agg\\_v1" in old_text and "log odds" in old_text and "Median of three" not in old_text
+
+
 def test_multiple_choice_reports_all_options_and_smoothing():
     result = make([row(p={"A": .5, "B": .3, "C": .2}, snapshot=MC)], MC)
     assert "uniform smoothing" in result["text"]

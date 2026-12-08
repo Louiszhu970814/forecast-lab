@@ -1,7 +1,7 @@
 {
-  "version": "agg_v1",
+  "version": "agg_v2",
   "binary": {
-    "method": "log_odds_mean",
+    "method": "median_if_three_else_log_odds_mean",
     "extremizing_factor": 1.0,
     "clip": [0.02, 0.98]
   },
@@ -15,6 +15,6 @@
     "gpt": 1.0
   },
   "_notes": {
-    "schema_keys": "暫定：JSON 欄位名稱（binary.method = log_odds_mean、multiple_choice.method = geometric_mean 與 weights 等權 1.0）為暫定；數值取自 PLAN §4.2"
+    "schema_keys": "D163：二元三線中位數，少於三線沿用 log-odds 平均；多選 geometric_mean 與 weights 等權 1.0 不變。數值取自 PLAN §4.2"
   }
 }

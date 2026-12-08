@@ -179,7 +179,7 @@ def validate_run_config(data: Any, filename: str = "run_config_v2.json") -> dict
 
 
 def validate_agg_config(data: Any, filename: str = "agg_v1.json") -> dict[str, Any]:
-    """Validate ``agg_v1.json`` structure and types."""
+    """Validate the aggregation config (the historical filename is retained)."""
     root = _require_dict(data, filename, "")
     _require_str(root, "version", filename)
 
@@ -197,7 +197,11 @@ def validate_agg_config(data: Any, filename: str = "agg_v1.json") -> dict[str, A
     w_raw, w_path = _require_field(root, "weights", filename)
     weights = _require_dict(w_raw, filename, w_path)
     for p in PLAYERS:
-        _require_number(weights, p, filename, w_path, min_value=0.0)
+        weight = _require_number(weights, p, filename, w_path, min_value=0.0)
+        if root["version"] == "agg_v2" and weight != 1.0:
+            raise ConfigError(filename, _join(w_path, p), "agg_v2 requires equal weights of 1.0")
+    if root["version"] == "agg_v2" and set(weights) != set(PLAYERS):
+        raise ConfigError(filename, w_path, "agg_v2 requires exactly the three registered players")
 
     return root
 

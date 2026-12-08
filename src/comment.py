@@ -122,6 +122,27 @@ def _probability(row: dict, snapshot: dict) -> str:
     return "; ".join(f"{plain(option)} {row['option_probabilities'][option]:.2%}" for option in snapshot["options"])
 
 
+def _record_config(snapshot: dict, aggregate: dict) -> dict:
+    """Reproduce a frozen historical aggregate without relabeling or changing its comment."""
+    config = load_agg_config()
+    version = aggregate.get("aggregation_version")
+    if version == A.aggregation_version(snapshot, config):
+        return config
+    if snapshot["question_type"] == "binary" and version == "agg_v1":
+        return A.config_for_version(version)
+    raise CommentError("unsupported aggregation version")
+
+
+def _method(snapshot: dict, version: str, input_count: int) -> str:
+    if snapshot["question_type"] in N.TYPES:
+        return "Equal-weight arithmetic mean of CDFs; fixed-mass bounded-step projection."
+    if snapshot["question_type"] == "binary":
+        if version == "agg_v2" and input_count == 3:
+            return "Median of three model probabilities; final probability clipped to 2%-98%."
+        return "Equal-weight mean of log odds; final probability clipped to 2%-98%."
+    return "Equal-weight geometric mean; normalized, then 2% uniform smoothing."
+
+
 def _fallback(snapshot: dict, aggregate: dict, attempts: list[dict], view, *, now=None) -> dict:
     """D149 deadline fallback: rebuilt from the same deterministic rule as the aggregate."""
     if aggregate.get("fallback_version") != A.FALLBACK_VERSION or aggregate.get("stage") != "final":
@@ -132,7 +153,8 @@ def _fallback(snapshot: dict, aggregate: dict, attempts: list[dict], view, *, no
             raise CommentError(f"aggregate {field} mismatch")
     if A.select_inputs(snapshot, attempts, stage="final", audit_events=view)[0]:
         raise CommentError("clean adoptable answer supersedes fallback aggregate")
-    kind, inputs, values = A.fallback_values(snapshot, attempts, audit_events=view)
+    config = _record_config(snapshot, aggregate)
+    kind, inputs, values = A.fallback_values(snapshot, attempts, audit_events=view, config=config)
     if not inputs or kind != "salvaged_inputs" or kind != aggregate.get("fallback") \
             or [r["attempt_id"] for r in inputs] != aggregate.get("input_attempt_ids"):
         raise CommentError("fallback inputs no longer match this aggregate")
@@ -144,6 +166,8 @@ def _fallback(snapshot: dict, aggregate: dict, attempts: list[dict], view, *, no
     header = ["Final forecast: " + _probability(aggregate, snapshot),
               f"Deadline fallback ({A.FALLBACK_VERSION}): no clean adoptable model answer was available when finalized.",
               "Combined the best available answers that were held back by an automatic check."]
+    if aggregate["aggregation_version"] == "agg_v2":
+        header.append("Aggregation: agg_v2. " + _method(snapshot, "agg_v2", len(inputs)))
     if snapshot.get('post_type') == 'group_of_questions':
         header.insert(0, f"Question {snapshot['question_id']}: {plain(snapshot['title'])}")
     explanations = []
@@ -199,22 +223,16 @@ def build(snapshot: dict, aggregate: dict, records: list[dict], audit_events: li
                             "post_id": snapshot.get("post_id"), "tournament_id": snapshot.get("tournament_id")}.items():
         if aggregate.get(field) != expected:
             raise CommentError(f"aggregate {field} mismatch")
-    config = load_agg_config()
+    config = _record_config(snapshot, aggregate)
     numeric = snapshot["question_type"] in N.TYPES
-    version = N.AGG_VERSION if numeric else config["version"]
-    if aggregate.get("aggregation_version") != version:
-        raise CommentError("unsupported aggregation version")
+    version = aggregate["aggregation_version"]
     combined = A.combine(snapshot, selected, config)
     for field in (("probability", "option_probabilities", "continuous_cdf", "cdf_version", "cdf_sha256")
                   if numeric else ("probability", "option_probabilities")):
         if aggregate.get(field) != combined[field]:
             raise CommentError("aggregate probabilities do not match adopted inputs")
     missing = [LABELS[p] for p in PLAYERS if p not in {r["player"] for r in selected}]
-    method = ("Equal-weight mean of log odds; final probability clipped to 2%-98%."
-              if snapshot["question_type"] == "binary" else
-              "Equal-weight geometric mean; normalized, then 2% uniform smoothing.")
-    if numeric:
-        method = "Equal-weight arithmetic mean of CDFs; fixed-mass bounded-step projection."
+    method = _method(snapshot, version, len(selected))
     header = ["Final forecast: " + _probability(aggregate, snapshot), f"Aggregation: {version}. " + method,
               "Missing lines: " + (", ".join(missing) if missing else "none") + "."]
     if snapshot.get('post_type') == 'group_of_questions':

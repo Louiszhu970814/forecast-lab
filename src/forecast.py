@@ -86,7 +86,7 @@ def _template(name: str) -> string.Template:
 def forecast_prompt(snapshot: dict[str, Any], today: str) -> str:
     qtype = snapshot["question_type"]
     if qtype in N.TYPES:
-        return _template("forecast_numeric_v1.md").substitute(
+        return _template(f"{N.PROMPT_VERSION}.md").substitute(
             today_utc=today, question_id=snapshot["question_id"], question_type=qtype,
             title=snapshot.get("title") or "", open_time=snapshot.get("open_time") or "unknown",
             close_time=snapshot.get("scheduled_close_time") or "unknown",
@@ -122,7 +122,7 @@ def forecast_prompt(snapshot: dict[str, Any], today: str) -> str:
 
 def repair_prompt(snapshot: dict[str, Any], raw_text: str, basis: dict[str, Any], *, tier: int = 1) -> str:
     if snapshot["question_type"] in N.TYPES:
-        return _template("repair_numeric_v1.md").substitute(
+        return _template(f"{N.REPAIR_VERSION}.md").substitute(
             question_id=snapshot["question_id"], raw_output=raw_text,
             repair_probability_hint=json.dumps(basis, ensure_ascii=False), delimiter=new_id("raw"))
     if "probability" in basis:
@@ -1205,8 +1205,8 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         "preflight_waivers": ctx.preflight.waivers,
     }
     if snap["question_type"] in N.TYPES:
-        rec.update(prompt_version="repair_numeric_v1" if repair else
-                   (N.RECONCILE_VERSION if ctx.tier == 2 else N.PROMPT_VERSION),
+        rec.update(prompt_version=N.REPAIR_VERSION if repair else
+                   (inputs.get("prompt_version") if ctx.tier == 2 else N.PROMPT_VERSION),
                    schema_version=N.SCHEMA_VERSION, percentiles=outcome.percentiles,
                    continuous_cdf=outcome.continuous_cdf, cdf_version=N.CDF_VERSION,
                    cdf_sha256=V.hash_obj(outcome.continuous_cdf) if outcome.continuous_cdf is not None else None)

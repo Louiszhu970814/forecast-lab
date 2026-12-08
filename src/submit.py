@@ -353,9 +353,12 @@ class Submitter:
             # cycle.publish uses snapshot-scoped selection; fetched snapshots themselves
             # do not carry that runtime flag. Keep the full history for audit propagation.
             comment_snapshot = {**snap, "forecast_scope": "snapshot"} if aggregate.get("cycle_version") else snap
+            aggregate_rows = read_complete(self.root / "aggregates.jsonl")
+            audit_events = read_complete(self.root / "audits.jsonl")
+            if aggregate.get("supersedes_aggregation_id") and A.migration_audit_blocked(aggregate, aggregate_rows, audit_events):
+                raise PrecheckError("legacy migration source aggregate excluded by audit")
             rebuilt = C.build(comment_snapshot, aggregate, [*read_complete(self.root / "forecasts.jsonl"),
-                              *read_complete(self.root / "aggregates.jsonl")],
-                              read_complete(self.root / "audits.jsonl"), now=self.now())
+                              *aggregate_rows], audit_events, now=self.now())
             if text != rebuilt["text"] or comment.get("input_attempt_ids") != rebuilt["input_attempt_ids"]:
                 raise PrecheckError("comment differs from adopted local aggregate")
             return snap, payload
@@ -363,6 +366,12 @@ class Submitter:
     def _candidate(self, aggregate, comment, snapshots):
         with transaction(self.root):
             snap, payload = self._inputs(aggregate, comment, snapshots)
+            # D163: old offers may survive an append-only migration; creating a new
+            # intent requires the current binary rule. _validate_frozen deliberately
+            # continues to use _inputs so already-frozen intents retain their payload.
+            if snap["question_type"] == "binary" and (aggregate.get("aggregation_version") != A.BINARY_VERSION
+                                                        or not A.has_binary_shadow(aggregate)):
+                raise PrecheckError(f"binary aggregate must use {A.BINARY_VERSION} with a recorded shadow for a new submission intent")
             mode = load_submit_mode(self.config_dir)
             return {"intent_id": new_id("intent"), "mode": mode["mode"], "bot_id": mode.get("approved_bot_id"),
                     **({"live_window_sha256": hash_obj(mode.get("live_window"))} if mode["mode"] == "live" else {}),

@@ -10,15 +10,20 @@ from __future__ import annotations
 import math
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Any, Iterable
 
-from flab.config import PLAYERS, load_agg_config
+from flab.config import PLAYERS, load_agg_config, validate_agg_config
 from flab.ids import hash_obj, new_id
 from flab.jsonl import append_record
 from flab.timeutil import to_iso, utc_now
 import numeric as N
 
 IMPLEMENTATION_VERSION = "aggregate_pipeline_v2"
+BINARY_IMPLEMENTATION_VERSION = "aggregate_pipeline_v3"
+BINARY_VERSION = "agg_v2"
+LEGACY_VERSION = "agg_v1"
+BINARY_CLIP = (0.02, 0.98)
 EXCLUDED = frozenset({"leak_confirmed", "model_mismatch", "tool_scope_violation",
                       "missing_dependency", "invalid_dependency"})
 
@@ -33,13 +38,100 @@ def logit(p: float) -> float:
     return math.log(p) - math.log1p(-p)
 
 
+def binary_log_odds_mean(probabilities: list[float]) -> float:
+    """Unclipped agg_v1; shared by D159 replay and D163 live aggregation."""
+    z = math.fsum(logit(p) for p in probabilities) / len(probabilities)
+    return 1 / (1 + math.exp(-z)) if z >= 0 else math.exp(z) / (1 + math.exp(z))
+
+
+def _binary_raw_probabilities(probabilities: list[float]) -> dict[str, float]:
+    if not 1 <= len(probabilities) <= len(PLAYERS) or not all(probability(p) for p in probabilities):
+        raise ValueError("expected one to three valid binary line probabilities")
+    baseline = binary_log_odds_mean(probabilities)
+    return {LEGACY_VERSION: baseline,
+            BINARY_VERSION: median(probabilities) if len(probabilities) == 3 else baseline}
+
+
+def _clip_binary(p: float) -> float:
+    lo, hi = BINARY_CLIP
+    return max(lo, min(hi, p))
+
+
+def binary_rule_probabilities(probabilities: list[float]) -> dict[str, float]:
+    """D159 R0/R2 respectively, clipped after aggregation."""
+    return {version: _clip_binary(p) for version, p in _binary_raw_probabilities(probabilities).items()}
+
+
+def config_for_version(version: str) -> dict[str, Any]:
+    """Approved immutable algorithm settings for historical comment rebuilds."""
+    if version == N.AGG_VERSION:
+        version = LEGACY_VERSION
+    method = {LEGACY_VERSION: "log_odds_mean", BINARY_VERSION: "median_if_three_else_log_odds_mean"}.get(version)
+    if method is None:
+        raise ValueError("unsupported aggregation version")
+    return {"version": version, "binary": {"method": method, "extremizing_factor": 1.0,
+            "clip": list(BINARY_CLIP)}, "multiple_choice": {"method": "geometric_mean", "smoothing_epsilon": 0.02},
+            "weights": dict.fromkeys(PLAYERS, 1.0)}
+
+
+def aggregation_version(snapshot: dict[str, Any], config: dict[str, Any]) -> str:
+    if snapshot["question_type"] in N.TYPES:
+        return N.AGG_VERSION
+    return config["version"] if snapshot["question_type"] == "binary" else LEGACY_VERSION
+
+
+def has_binary_shadow(record: dict[str, Any]) -> bool:
+    shadow = record.get("shadow_aggregates")
+    return isinstance(shadow, dict) and probability(shadow.get(LEGACY_VERSION))
+
+
+def migration_audit_blocked(record: dict[str, Any], aggregates: list[dict[str, Any]],
+                            events: Iterable[dict[str, Any]]) -> bool:
+    """Reject exclusions on the legacy source or its former offer, not salvageable attempt flags.
+
+    Aggregate-target audits are intentionally absent from the normal attempt projection.
+    A migration must therefore not launder a direct exclusion on the old final/offer.
+    """
+    source_id = record.get("supersedes_aggregation_id")
+    if source_id is None:
+        if record.get("aggregation_version") != LEGACY_VERSION:
+            return False
+        source_id = record.get("record_id")
+    lineage = [a for a in aggregates if a.get("record_id") == source_id or (
+        a.get("aggregation_version") == LEGACY_VERSION and a.get("submission_eligible") is True
+        and a.get("question_id") == record.get("question_id")
+        and a.get("question_snapshot_id") == record.get("question_snapshot_id")
+        and (a.get("source_aggregate_id") == source_id or a.get("input_attempt_ids") == record.get("input_attempt_ids")))]
+    if not any(a.get("record_id") == source_id for a in lineage):
+        return True  # Incomplete migration provenance.
+    for old in lineage:
+        # D149 legitimately retains non-leak flags from held-back input attempts.
+        direct_exclusions = {"leak_confirmed"} if old.get("fallback") == "salvaged_inputs" else EXCLUDED
+        if set(old.get("audit_flags") or ()) & direct_exclusions:
+            return True
+    ids = {a["record_id"] for a in lineage}
+    return any(isinstance(event.get("target"), dict) and event["target"].get("kind") == "aggregate"
+               and event["target"].get("id") in ids and set(event.get("audit_flags") or ()) & EXCLUDED
+               for event in events)
+
+
+def _aggregation_provenance(snapshot: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    version = aggregation_version(snapshot, config)
+    return {"aggregation_version": version,
+            "implementation_version": BINARY_IMPLEMENTATION_VERSION if version == BINARY_VERSION else IMPLEMENTATION_VERSION,
+            "aggregation_config_sha256": hash_obj(config)}
+
+
 def _check_config(config: dict[str, Any]) -> None:
     # Only the approved algorithm is implemented. A different rule needs its own version.
-    expected = {"version": "agg_v1", "binary": {"method": "log_odds_mean", "extremizing_factor": 1.0,
-                "clip": [0.02, 0.98]}, "multiple_choice": {"method": "geometric_mean", "smoothing_epsilon": 0.02},
-                "weights": dict.fromkeys(PLAYERS, 1.0)}
-    if any(config.get(k) != v for k, v in expected.items()):
-        raise ValueError("unsupported aggregation settings: implement and version changes to agg_v1 first")
+    try:
+        validate_agg_config(config)
+        expected = config_for_version(config["version"])
+        if all(config.get(k) == v for k, v in expected.items()):
+            return
+    except ValueError:
+        pass
+    raise ValueError("unsupported aggregation settings: implement and version changes first")
 
 
 def _options(snapshot: dict[str, Any]) -> list[str]:
@@ -220,13 +312,16 @@ def select_inputs(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *, s
 
 
 def combine(snapshot: dict[str, Any], selected: list[dict[str, Any]], config: dict[str, Any]) -> dict[str, Any]:
-    """Numerical agg_v1; selection/audit happens in select_inputs before this function."""
+    """Versioned numerical aggregation; selection/audit happens before this function."""
     _check_config(config)
     opts = _options(snapshot)
     if not selected:
         if snapshot["question_type"] in N.TYPES:
             return {"probability": None, "option_probabilities": None, "continuous_cdf": None,
                     "cdf_version": N.CDF_VERSION, "cdf_sha256": None, "before_clipping_or_smoothing": None}
+        if snapshot["question_type"] == "binary":
+            return {"probability": None, "option_probabilities": None, "before_clipping_or_smoothing": None,
+                    "shadow_aggregates": {LEGACY_VERSION: None}}
         return {"probability": None, "option_probabilities": None, "before_clipping_or_smoothing": None}
     players = [r.get("player") for r in selected]
     if len(set(players)) != len(players) or any(p not in PLAYERS for p in players):
@@ -242,11 +337,11 @@ def combine(snapshot: dict[str, Any], selected: list[dict[str, Any]], config: di
                 "cdf_version": N.CDF_VERSION, "cdf_sha256": hash_obj(cdf),
                 "before_clipping_or_smoothing": mean}
     if not opts:
-        z = math.fsum(logit(r["probability"]) for r in selected) / len(selected)
-        p = 1 / (1 + math.exp(-z)) if z >= 0 else math.exp(z) / (1 + math.exp(z))
-        lo, hi = config["binary"]["clip"]
-        return {"probability": max(lo, min(hi, p)), "option_probabilities": None,
-                "before_clipping_or_smoothing": p}
+        probabilities = [r["probability"] for r in selected]
+        raw = _binary_raw_probabilities(probabilities)
+        return {"probability": _clip_binary(raw[config["version"]]), "option_probabilities": None,
+                "before_clipping_or_smoothing": raw[config["version"]],
+                "shadow_aggregates": {LEGACY_VERSION: _clip_binary(raw[LEGACY_VERSION])}}
     logs = {o: math.fsum(math.log(r["option_probabilities"][o]) for r in selected) / len(selected) for o in opts}
     pivot = max(logs.values())
     weights = {o: math.exp(logs[o] - pivot) for o in opts}
@@ -276,8 +371,7 @@ def build_aggregate(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *,
                 pending.append(aid)
     relevant_events = [e for e in events if _audit_attempt_id(e) in lineage]
     return {"type": "aggregate", "record_id": new_id("agg"), "created_at_utc": to_iso(now or utc_now()),
-            "mode": "local", "stage": stage, "aggregation_version": N.AGG_VERSION if snapshot["question_type"] in N.TYPES else config["version"],
-            "implementation_version": IMPLEMENTATION_VERSION, "aggregation_config_sha256": hash_obj(config),
+            "mode": "local", "stage": stage, **_aggregation_provenance(snapshot, config),
             "question_id": snapshot["question_id"], "post_id": snapshot.get("post_id"),
             "tournament_id": snapshot.get("tournament_id"), "question_snapshot_id": snapshot.get("snapshot_id"),
             "question_type": snapshot["question_type"], "options": _options(snapshot) or None,
@@ -380,9 +474,9 @@ def apply_fallback(record: dict[str, Any], snapshot: dict[str, Any], attempts: l
         if record.get("status") != "ready":
             return record
         empty = combine(snapshot, [], config)
-        return {**record, **empty, "status": "no_valid_inputs", "input_attempt_ids": [],
+        return {**record, **empty, **_aggregation_provenance(snapshot, config), "status": "no_valid_inputs", "input_attempt_ids": [],
                 "inputs": [], "missing_players": list(PLAYERS), "audit_flags": []}
-    return {**record, **values, "status": "ready", "fallback_version": FALLBACK_VERSION, "fallback": kind,
+    return {**record, **values, **_aggregation_provenance(snapshot, config), "status": "ready", "fallback_version": FALLBACK_VERSION, "fallback": kind,
             "input_attempt_ids": [r["attempt_id"] for r in inputs],
             "inputs": [{"player": r["player"], "tier": r["tier"], "attempt_id": r["attempt_id"]} for r in inputs],
             "missing_players": [p for p in PLAYERS if p not in {r["player"] for r in inputs}],

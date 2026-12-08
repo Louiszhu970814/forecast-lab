@@ -1581,3 +1581,114 @@ def test_d129_markdown_shows_fixed_interval_cutoffs_and_subset_label(tmp_path):
         assert marker in text
     board = _REAL_EVALUATE(tmp_path, as_of="2026-11-11T00:00:00Z", n_boot=10)
     assert "closed for new episodes" in SC.render_scoreboard_markdown(board)
+
+
+def _d163_numeric_question(qid, prompt_versions, repairs=(), tier2=False):
+    """Numeric sibling of the production mini-fixture, including repair lineage."""
+    snap = _numeric_snapshot(qid, open_lo=True, open_hi=True)
+    snap.update(seen_at=_TS)
+    base = {"question_id": qid, "question_snapshot_id": snap["snapshot_id"],
+            "post_id": snap["post_id"], "tournament_id": snap["tournament_id"],
+            "question_type": snap["question_type"], "options": None}
+    scale = N.scaling(snap)
+    pcts = dict(zip(N.KEYS, [scale.from_u(u) for u in [-.2, -.1, .1, .5, .9, 1.1, 1.2]]))
+    pred = N.cdf_fields(pcts, snap)
+    atts = []
+
+    def attempt_rows(versions, tier, inputs=None):
+        selected = []
+        for pl, pv in zip(("claude", "gemini", "gpt"), versions):
+            aid = f"{qid}_{pl}{tier}"
+            att = {"type": "forecast_attempt", "attempt_id": aid, **base, "player": pl,
+                   "tier": tier, "validation_status": "valid", "attempt_kind": "initial",
+                   "run_config_version": "rc1", "prompt_version": pv, **pred,
+                   "finished_at_utc": _TS, "input_attempt_ids": inputs}
+            if (tier, pl) in repairs:
+                # A real repair base is a schema failure. Existing score eligibility
+                # rejects it; D163 preserves the correct *segment* for that rejection.
+                atts.append({**att, "attempt_id": f"{aid}_base", "validation_status": "schema_failed"})
+                att.update(attempt_kind="format_repair", prev_attempt_id=f"{aid}_base",
+                           prompt_version="repair_numeric_v2")
+            atts.append(att)
+            selected.append(aid)
+        return selected
+
+    if tier2:
+        t1_ids = attempt_rows(["forecast_numeric_v2"] * 3, 1)
+        final_ids = attempt_rows(prompt_versions, 2, t1_ids)
+    else:
+        t1_ids = final_ids = attempt_rows(prompt_versions, 1)
+    agg_base = {"type": "aggregate", **base, "status": "ready", "aggregation_version": N.AGG_VERSION,
+                **pred, "created_at_utc": _TS}
+    t1 = {**agg_base, "record_id": f"agg{qid}_t1", "stage": "tier1", "input_attempt_ids": t1_ids}
+    if tier2:
+        t1["escalation"] = {"candidate": True, "run_config_version": "rc1"}
+    final = {**agg_base, "record_id": f"agg{qid}_fin", "stage": "final", "input_attempt_ids": final_ids}
+    sub = {**base, "status": "forecast_ok", "intent_id": f"i{qid}", "aggregate_id": final["record_id"], "at": _TS}
+    res = {"type": "resolution_event", "question_id": qid, "observed_at_utc": _TS_RES,
+           "resolution_status": "resolved", "canonical_outcome": 105.}
+    return {"questions.jsonl": [snap], "forecasts.jsonl": atts, "aggregates.jsonl": [t1, final],
+            "submissions.jsonl": [sub], "resolutions.jsonl": [res]}
+
+
+def test_d163_segments_separate_forecast_versions_through_repairs_and_binary_agg_versions(tmp_path):
+    old, new = "forecast_numeric_v1", "forecast_numeric_v2"
+    all_repaired = [(1, pl) for pl in ("claude", "gemini", "gpt")]
+    parts = [
+        _d163_numeric_question(1, [old]*3),
+        _d163_numeric_question(2, [new]*3),
+        _d163_numeric_question(3, [old]*3, repairs=all_repaired),  # v2 repairs of v1 parents
+        _d163_numeric_question(4, [new]*3, repairs=all_repaired),
+        _d163_numeric_question(5, [new]*3, repairs=[(1, "claude")]),
+        _d163_numeric_question(6, [old, new, new], repairs=[(1, "claude")]),
+    ]
+    # Historical repair_v1 records must still be interpreted through their base.
+    historical = _d163_numeric_question(7, [old]*3, repairs=all_repaired)
+    for att in historical["forecasts.jsonl"]:
+        if att["attempt_kind"] == "format_repair":
+            att["prompt_version"] = "repair_numeric_v1"
+    parts.append(historical)
+    binary1, binary2 = _mini_question(8), _mini_question(9)
+    for agg in binary2["aggregates.jsonl"]:
+        agg.update(aggregation_version="agg_v2", shadow_aggregates={"agg_v1": agg["probability"]})
+    parts += [binary1, binary2]
+    # A repair version alone isn't evidence of which forecasting prompt ran.
+    # Missing source rows may not be classified as v2, even though the repair was v2.
+    missing = _d163_numeric_question(10, [old]*3, repairs=all_repaired)
+    missing["forecasts.jsonl"] = [r for r in missing["forecasts.jsonl"] if r["attempt_kind"] == "format_repair"]
+    parts.append(missing)
+    # Duplicate base IDs make the repair's originating prompt unverifiable;
+    # never let the last duplicate silently determine its segment.
+    duplicate = _d163_numeric_question(11, [old]*3, repairs=[(1, "claude")])
+    base = next(r for r in duplicate["forecasts.jsonl"] if r["attempt_id"].endswith("_base"))
+    duplicate["forecasts.jsonl"].append({**base, "prompt_version": new})
+    parts.append(duplicate)
+    _write_mini(tmp_path, *parts)
+    board = SC.evaluate_scoreboard(tmp_path, as_of=_AS_OF, n_boot=20)
+    rows = {q["question_id"]: q for q in board["questions"]}
+    for qid, version in ((1, old), (2, new), (3, old), (4, new), (5, new), (6, f"{old}+{new}"), (7, old)):
+        assert rows[qid]["config_segment"] == f"rc1|agg_numeric_v1|{version}"
+    assert rows[1]["scores"]["final_aggregate"] is not None
+    assert rows[2]["scores"]["final_aggregate"] is not None
+    assert rows[4]["scoring_errors"]["final_aggregate"].startswith("invalid_or_unusable_prev_attempt:")
+    assert rows[8]["config_segment"] == "rc1|agg_v1|p1"
+    assert rows[9]["config_segment"] == "rc1|agg_v2|p1"
+    assert rows[8]["scores"]["final_aggregate"] == rows[9]["scores"]["final_aggregate"]
+    assert rows[10]["config_segment"] == "rc1|agg_numeric_v1|unknown"
+    assert 10 in board["overall"]["unsegmentable_question_ids"]
+    assert rows[11]["config_segment"] == "rc1|agg_numeric_v1|unknown"
+    assert 11 in board["overall"]["unsegmentable_question_ids"]
+    assert board["overall"]["pooling_prohibited"] is True
+
+
+def test_d163_repaired_reconciliation_version_uses_parent_not_repair_version(tmp_path):
+    old, new = "reconcile_numeric_v1", "reconcile_numeric_v2"
+    all_repaired = [(2, pl) for pl in ("claude", "gemini", "gpt")]
+    old_part = _d163_numeric_question(1, [old]*3, repairs=all_repaired, tier2=True)
+    new_part = _d163_numeric_question(2, [new]*3, repairs=all_repaired, tier2=True)
+    _write_mini(tmp_path, old_part, new_part)
+    board = SC.evaluate_scoreboard(tmp_path, as_of=_AS_OF, n_boot=20)
+    assert {q["config_segment"] for q in board["questions"]} == {
+        f"rc1|agg_numeric_v1|forecast_numeric_v2|{v}" for v in (old, new)
+    }
+    assert board["overall"]["pooling_prohibited"] is True

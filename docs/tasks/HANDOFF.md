@@ -141,3 +141,12 @@
 ### D137～D139：主賽、30 分鐘搜尋、Market Pulse 與資料封存（2026-11-05）
 - **主賽與擴充啟用**：啟用 FutureEval 主賽＋MiniBench（[D137](D137-MAIN-LAUNCH.md)），隨後啟用 30 分鐘新題搜尋（60 秒 heartbeat）、Market Pulse 26Q4 機器人參賽與 `human_advice.py` 人類賽手動參考入口（[D139](D139-EXPANSION.md)）。
 - **資料無損封存**：兩份大型覆蓋率模擬檔與一份重複 CLI 候選檔已完成無損封存與去重（`data/` 約減 769 MB），還原方式見 [D138](D138-DATA-CLEANUP.md)（請保留 `data/archive/d138/`、`data/operations/d138-data-cleanup-20261105/` 及對應 `.archived.json`）。
+
+## D163（2026-12-08 台北深夜，Claude）— 已套用，尚未 commit
+
+- A1（二元 `agg_v2` 三線中位數＋`shadow_aggregates.agg_v1`）與 B（`forecast/reconcile/repair_numeric_v2`）由 GPT-6.2 Sol ultra 實作、Claude 審查並補強 `escalate.py`（舊紀錄無影子值時退回 `probability`）。
+- 2026-12-08T15:59:28Z 持 8 把鎖一次套用（第 1 次即取得）；備份與 manifest：`data/operations/d163-agg-median-20261208/`。套用後 live 完整離線測試 3860 passed。
+- 套用後首輪 cycle（15:59:53Z）為 `attention`：47149 的舊 offer（agg_1796149489984，12-01 18:24Z）被新守門擋下（需 agg_v2＋影子）。該題已於 2026-12-01T18:53Z 關閉，12-01 當天已因「question is not open」被拒；這次只是套用後重新評估一次並留下終態拒絕，不是漏送，不需處理。之後至 17:48Z 共 54 輪 cycle 皆 `complete`、無錯誤。
+- 待辦：觀察第一筆 `agg_v2` 新整合是否帶影子值（至 17:51Z 尚無新題目，0 筆）。
+- 已 commit（見 git log：feat: D163 …）；push 待 Louis 指示。
+- D164（Market Pulse，Gemini Neon xhigh）報告已完成：`data/operations/d164-market-pulse-review-20261208/gemini_report.md`。主要結論：零更新的過時損失（約 −6.6 分／題，集中在雙週金融題）與 VIX 盤中最高值、HY OAS 錨定。尚未由 Claude 審查推論，也未向 Louis 提出選項（改排程須 Louis 決定、升版與事先登記）。
