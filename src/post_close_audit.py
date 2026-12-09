@@ -30,6 +30,8 @@ try:  # lock-free reader; never use transaction() here
 except Exception:  # pragma: no cover - fallback keeps the tool usable but strict
     _read_complete = None
 
+import market_round as MR
+
 DEFAULT_DATA_DIR = _REPO_ROOT / "data"
 
 REQUIRED_LEDGERS = (
@@ -418,15 +420,23 @@ def _tier_view(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 def _build_diagnostics(qid: Any, ledgers: Dict[str, List[Dict[str, Any]]], snapshot: Optional[Dict[str, Any]],
                        by_intent: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
     snap_id = snapshot.get("snapshot_id") if snapshot else None
+    diagnosed_round = None
 
     def bound(r: Dict[str, Any]) -> bool:
         r_snap = r.get("question_snapshot_id") if r.get("question_snapshot_id") is not None else r.get("snapshot_id")
-        return snap_id is None or r_snap is None or _same_id(r_snap, snap_id)
+        return (snap_id is None or r_snap is None or _same_id(r_snap, snap_id)) and (
+            diagnosed_round is None or MR.identity(r) == diagnosed_round)
 
     all_attempts = [r for r in _rows_for(ledgers["forecasts.jsonl"], qid) if bound(r)]
     forecasts = [r for r in all_attempts if r.get("validation_status") == "valid"]
     aggregates = [r for r in _rows_for(ledgers["aggregates.jsonl"], qid) if bound(r)]
     latest_agg = aggregates[-1] if aggregates else None
+    if MR.is_market_pulse(snapshot or {}) and any(MR.is_refresh(r) for r in [*all_attempts, *aggregates]):
+        # The existing single-round diagnostic must not compare an initial tier 1
+        # with a refresh tier 2, even when the fetched snapshot is identical.
+        diagnosed_round = MR.identity(latest_agg or all_attempts[-1])
+        all_attempts = [r for r in all_attempts if bound(r)]
+        forecasts = [r for r in forecasts if bound(r)]
 
     from flab import health_diagnostics as H
     selected_ids = set((latest_agg or {}).get("input_attempt_ids") or [])
@@ -488,11 +498,17 @@ def _build_diagnostics(qid: Any, ledgers: Dict[str, List[Dict[str, Any]]], snaps
 
     intents = []
     submitted = False
+    submitted_this_round = False
     for iid, rows in by_intent.items():
         statuses = [_status(r) for r in rows]
         if set(statuses) & SUBMITTED_STATUSES:
             submitted = True
+            if diagnosed_round is None or any(MR.identity(r) == diagnosed_round
+                                               and _status(r) in SUBMITTED_STATUSES for r in rows):
+                submitted_this_round = True
+        provenance = next((r for r in rows if MR.is_refresh(r)), {})
         intents.append({
+            **({k: provenance.get(k) for k in MR.REFRESH_FIELDS} if provenance else {}),
             "intent_id": iid,
             "final_status": statuses[-1] if statuses else None,
             "statuses": statuses,
@@ -500,12 +516,13 @@ def _build_diagnostics(qid: Any, ledgers: Dict[str, List[Dict[str, Any]]], snaps
             "aggregate_record_id": next(((r.get("aggregate_record_id") or r.get("aggregate_id")) for r in reversed(rows)
                                          if (r.get("aggregate_record_id") or r.get("aggregate_id"))), None),
         })
-    if latest_agg is not None and not submitted:
+    if latest_agg is not None and not submitted_this_round:
         warnings.append("unsubmitted_final_aggregate")
 
     return {
         "snapshot_id": snap_id,
         "aggregate": None if latest_agg is None else {
+            **({k: latest_agg.get(k) for k in MR.REFRESH_FIELDS} if MR.is_refresh(latest_agg) else {}),
             "record_id": latest_agg.get("record_id"),
             "stage": latest_agg.get("stage"),
             "status": latest_agg.get("status") or latest_agg.get("completion_status"),
@@ -544,6 +561,14 @@ def _evaluate_question(qid: Any, *, data_dir: Path, fetch_post: Optional[FetchPo
 
     ledgers, errors = _load_ledgers(data_dir)
     snapshot = _latest_snapshot(ledgers["questions.jsonl"], qid)
+    refresh_in_progress = False
+    if MR.is_market_pulse(snapshot or {}):
+        import mp_refresh as MPR
+        refresh_rows, refresh_error = _read_ledger(data_dir / MPR.LOG, required=False)
+        if refresh_error:
+            errors[MPR.LOG] = refresh_error
+        else:
+            refresh_in_progress = MPR.state(refresh_rows, qid).get("type") == MPR.STARTED
 
     if isinstance(snapshot, dict) and snapshot.get('post_type') == 'group_of_questions' and post is not None:
         from question_mapping import select_question
@@ -555,6 +580,9 @@ def _evaluate_question(qid: Any, *, data_dir: Path, fetch_post: Optional[FetchPo
             post, fetch_error = None, 'group_mapping_unverified'
     g1, r1, g1_info = _gate1(post, snapshot, now_dt, min_closed_minutes, fetch_error)
     g2, r2, by_intent = _gate2(qid, ledgers, errors, changed)
+    if refresh_in_progress:
+        g2 = False
+        r2.append("market_pulse_refresh_in_progress")
     g3, r3 = _gate3(qid, ledgers, errors, snapshot)
     eligible = bool(g1 and g2 and g3)
 

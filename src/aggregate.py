@@ -18,6 +18,7 @@ from flab.ids import hash_obj, new_id
 from flab.jsonl import append_record
 from flab.timeutil import to_iso, utc_now
 import numeric as N
+import market_round as MR
 
 IMPLEMENTATION_VERSION = "aggregate_pipeline_v2"
 BINARY_IMPLEMENTATION_VERSION = "aggregate_pipeline_v3"
@@ -150,6 +151,8 @@ def _options(snapshot: dict[str, Any]) -> list[str]:
 
 def input_error(rec: dict[str, Any], snapshot: dict[str, Any]) -> str | None:
     """Defence against incompatible snapshots and malformed records despite a stored valid label."""
+    if not MR.matches(rec, snapshot):
+        return "mismatched_round"
     for key in ("question_id", "post_id", "tournament_id", "question_type"):
         if key not in rec or rec[key] != snapshot.get(key):
             return f"mismatched_{key}"
@@ -245,8 +248,9 @@ def effective_flags(attempts: list[dict[str, Any]], audit_events: Iterable[dict[
             if parent is None:
                 flags[aid].add("missing_dependency")
                 continue
-            if parent.get("question_id") != rec.get("question_id") \
-                    or parent.get("question_snapshot_id") != rec.get("question_snapshot_id"):
+            if (parent.get("question_id") != rec.get("question_id")
+                    or parent.get("question_snapshot_id") != rec.get("question_snapshot_id")
+                    or MR.identity(parent) != MR.identity(rec)):
                 flags[aid].add("invalid_dependency")
             if parent_id in inputs and parent.get("validation_status") != "valid":
                 flags[aid].add("invalid_dependency")
@@ -270,13 +274,16 @@ def select_inputs(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *, s
     """
     if stage not in ("tier1", "final"):
         raise ValueError("stage must be tier1 or final")
+    MR.fields(snapshot)
     _options(snapshot)
     flags = effective_flags(attempts, audit_events)
     first: dict[tuple[str, int], dict[str, Any]] = {}
     for rec in attempts:
-        if rec.get("type") != "forecast_attempt" or rec.get("question_id") != snapshot["question_id"]:
+        if (rec.get("type") != "forecast_attempt" or rec.get("question_id") != snapshot["question_id"]
+                or not MR.matches(rec, snapshot)):
             continue
-        if snapshot.get("forecast_scope") == "snapshot" and rec.get("question_snapshot_id") != snapshot["snapshot_id"]:
+        if ((snapshot.get("forecast_scope") == "snapshot" or MR.is_refresh(snapshot))
+                and rec.get("question_snapshot_id") != snapshot["snapshot_id"]):
             continue
         if rec.get("player") not in PLAYERS or type(rec.get("tier")) is not int or rec["tier"] not in (1, 2):
             raise ValueError("unknown player or tier in question history")
@@ -301,7 +308,7 @@ def select_inputs(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *, s
             causes = sorted(flags[rec["attempt_id"]] & EXCLUDED)
             if error := input_error(rec, snapshot):
                 causes.append(error)
-            if snapshot.get("forecast_scope") == "snapshot" and not _has_complete_explanation(rec):
+            if (snapshot.get("forecast_scope") == "snapshot" or MR.is_refresh(snapshot)) and not _has_complete_explanation(rec):
                 causes.append("missing_explanation")
             if causes:
                 exclusions.append({"player": player, "tier": tier, "attempt_id": rec["attempt_id"], "reasons": causes})
@@ -371,7 +378,7 @@ def build_aggregate(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *,
                 pending.append(aid)
     relevant_events = [e for e in events if _audit_attempt_id(e) in lineage]
     return {"type": "aggregate", "record_id": new_id("agg"), "created_at_utc": to_iso(now or utc_now()),
-            "mode": "local", "stage": stage, **_aggregation_provenance(snapshot, config),
+            "mode": "local", "stage": stage, **MR.fields(snapshot), **_aggregation_provenance(snapshot, config),
             "question_id": snapshot["question_id"], "post_id": snapshot.get("post_id"),
             "tournament_id": snapshot.get("tournament_id"), "question_snapshot_id": snapshot.get("snapshot_id"),
             "question_type": snapshot["question_type"], "options": _options(snapshot) or None,
@@ -411,6 +418,9 @@ def salvage_inputs(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *,
     model (never inventing a prior when zero models answered, and never adopting an answer
     with a confirmed platform leak).
     """
+    if MR.is_refresh(snapshot):
+        MR.fields(snapshot)
+        return []
     _options(snapshot)
     try:
         flags = effective_flags(attempts, audit_events)
@@ -418,9 +428,11 @@ def salvage_inputs(snapshot: dict[str, Any], attempts: list[dict[str, Any]], *,
         return []  # fail closed on malformed dependency or audit records; never mask leak_confirmed
     first: dict[tuple[str, int], dict[str, Any]] = {}
     for rec in attempts:
-        if rec.get("type") != "forecast_attempt" or rec.get("question_id") != snapshot["question_id"]:
+        if (rec.get("type") != "forecast_attempt" or rec.get("question_id") != snapshot["question_id"]
+                or not MR.matches(rec, snapshot)):
             continue
-        if snapshot.get("forecast_scope") == "snapshot" and rec.get("question_snapshot_id") != snapshot["snapshot_id"]:
+        if ((snapshot.get("forecast_scope") == "snapshot" or MR.is_refresh(snapshot))
+                and rec.get("question_snapshot_id") != snapshot["snapshot_id"]):
             continue
         player, tier = rec.get("player"), rec.get("tier")
         if player not in PLAYERS or tier not in (1, 2):

@@ -1,0 +1,26 @@
+{
+  "binary": {
+    "forecast": "f3f6e5f12366cc942433524f96c36007e6c2cbc8345d3e07fbed55d5fd3a073f",
+    "reconcile": "58a42996b63eabdce6a867e8400abf2ec424e7e21b39035d557607643e9f60e7",
+    "repair_tier1": "f0fe78594039d45f6f0ddd3c9bf5f1999131772c75352c0961ce99109d12ff5c",
+    "repair_tier2": "b0d9de774e3fcb585083f7dc76b8192678e58bb97fca7a08d8cdd024c35db123"
+  },
+  "multiple_choice": {
+    "forecast": "43adb611313414e26cfbe0109100a9a4c1300f5b61d0c753294d3a1ad1aee761",
+    "reconcile": "31677f8b4b83cc7402518eacbc057a904e2d81f2704a0bf162dfd9d2e74a3c59",
+    "repair_tier1": "4d261f3e30d47b1f98eea38cd2c562bd39c543d27388cbade223c2f44803c904",
+    "repair_tier2": "343c4e4401dcb8e62ca72f1a5009641c0317d782ed31b4a19a35ac62a1eb6b9b"
+  },
+  "numeric": {
+    "forecast": "8dbce1fabd3ee24b61efc14b0d1054d49eb314884b8a11e08ce189625f34cd0c",
+    "reconcile": "1c11758ae4d5264c6d4161319d3ca178bf0b9da55517ba517c1069d431f3905c",
+    "repair_tier1": "f1fa201558c8d7b29ea0374d9fae241252629be1806cb925864c520b7375ac7a",
+    "repair_tier2": "f1fa201558c8d7b29ea0374d9fae241252629be1806cb925864c520b7375ac7a"
+  },
+  "discrete": {
+    "forecast": "86f7faa8e1cd565d28156761bd5d9e927e70cec21e288042dfb3bad2284ae13f",
+    "reconcile": "01d65399c6e2e9124c07f52fa2138da8ea9ddceda77a7c47f7f880838fc55c6e",
+    "repair_tier1": "fec89f5403f5f8b6a208a2f8301d96d87e5671fe44ea6d726b1edee0dc88a774",
+    "repair_tier2": "fec89f5403f5f8b6a208a2f8301d96d87e5671fe44ea6d726b1edee0dc88a774"
+  }
+}

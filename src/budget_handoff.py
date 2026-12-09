@@ -14,6 +14,7 @@ CREDITS_HANDOFF_VERSION = "budget_handoff_v5"
 CAP_HANDOFF_VERSION = "budget_handoff_v6"
 GPT_CAP_HANDOFF_VERSION = "budget_handoff_v7"
 ADVISORY_CREDITS_HANDOFF_VERSION = "budget_handoff_v8"
+MARKET_REFRESH_HANDOFF_VERSION = "budget_handoff_v9"
 MAX_CONFIG_LINKS = 4
 # Each run_config upgrade inside a live window is authorized by its own PLAN decision.
 CONFIG_HANDOFF_AUTHORIZATIONS = frozenset({"PLAN D151", "PLAN D152", "PLAN D157", "PLAN D158", "PLAN D160"})
@@ -60,6 +61,10 @@ def _legacy_source(policy, rows):
 
 def ancestors(policy, rows, *, seen=()):
     """Validate up to two immutable links; v1 rules remain unchanged."""
+    if isinstance(policy.get("budget_handoff"), dict) and policy["budget_handoff"].get("version") == MARKET_REFRESH_HANDOFF_VERSION:
+        if seen:
+            raise ValueError("D164 market refresh handoff must be terminal")
+        return market_refresh_ancestors(policy, rows)
     if isinstance(policy.get("budget_handoff"), dict) and policy["budget_handoff"].get("version") in (CONFIG_HANDOFF_VERSION, CREDITS_HANDOFF_VERSION, CAP_HANDOFF_VERSION, GPT_CAP_HANDOFF_VERSION, ADVISORY_CREDITS_HANDOFF_VERSION):
         return config_handoff_ancestors(policy, rows, seen=seen)
     if isinstance(policy.get('budget_handoff'),dict) and policy['budget_handoff'].get('version')==EXPANSION_VERSION:
@@ -125,10 +130,15 @@ def accounting_start(root, runtime):
     rows = read_complete(root / "continuous_campaigns.jsonl")
     # v10 never admits an unregistered policy, even if handoff is stripped.
     # Older standalone budget contracts retain their original compatibility.
-    if runtime.get("version") in ("continuous_v10", "continuous_v11"):
+    if runtime.get("version") in ("continuous_v10", "continuous_v11", "continuous_v12"):
         policy = {k: v for k, v in runtime.items() if k != "questions"}
         if hash_obj(registered(runtime["campaign_id"], rows)) != hash_obj(policy):
             raise ValueError("v10 budget runtime differs from registration")
+        if runtime.get("version") == "continuous_v12":
+            import discovery
+            import market_policy
+            discovery.validate(policy)
+            market_policy.validate(policy)
     if superseded(runtime["campaign_id"], rows):
         raise ValueError("campaign has been superseded")
     registered_handoff = any(r["campaign"]["campaign_id"] == runtime["campaign_id"]
@@ -178,6 +188,48 @@ def expansion_ancestors(policy, rows):
                 and r['campaign']['budget_handoff'].get('source_campaign_id')==old['campaign_id']]
     if any(r['campaign_id']!=policy['campaign_id'] for r in successors):
         raise ValueError('handoff source already has a successor')
+    return chain
+
+
+def market_refresh_ancestors(policy, rows):
+    """D164 changes only the exact MP policy and versions, preserving all source accounting."""
+    import discovery
+    import market_policy as MP
+    setting = policy.get("budget_handoff")
+    if policy.get("version") != MP.CAMPAIGN_VERSION_V2 or not isinstance(setting, dict) or set(setting) != {
+            "version", "source_campaign_id", "source_sha256", "accounting_start", "authorization"} \
+            or setting.get("version") != MARKET_REFRESH_HANDOFF_VERSION or setting.get("authorization") != "PLAN D164" \
+            or any(k in policy for k in ("rollover", "series_id", "series_sha256", "window_index")):
+        raise ValueError("explicit D164 Market Pulse refresh handoff required")
+    old = registered(setting["source_campaign_id"], rows)
+    if old.get("version") != "continuous_v11" or hash_obj(old.get("market_pulse")) != hash_obj(MP.SETTING) \
+            or setting["source_sha256"] != hash_obj(old) \
+            or any(k in old for k in ("rollover", "series_id", "series_sha256", "window_index")):
+        raise ValueError("D164 must preserve exact registered v11 source")
+    discovery.validate(old)
+    MP.validate(old)
+    chain = [old, *(ancestors(old, rows) if "budget_handoff" in old else [])]
+    ids = {p["campaign_id"] for p in chain}
+    if len(ids) != len(chain) or not isinstance(policy.get("campaign_id"), str) \
+            or not policy["campaign_id"] or policy["campaign_id"] in ids:
+        raise ValueError("D164 handoff repeats an ancestor")
+    if setting["accounting_start"] != chain[-1]["budget_window_start"]:
+        raise ValueError("D164 must preserve root accounting start")
+    start, end = parse_iso(policy["budget_window_start"]), parse_iso(policy["budget_window_end"])
+    if not parse_iso(old["budget_window_start"]) < start < end \
+            or policy["budget_window_end"] != old["budget_window_end"]:
+        raise ValueError("D164 must preserve the source's finite window end")
+    if start >= parse_iso(MP.DEPLOY_BEFORE):
+        raise ValueError("D164 handoff must precede the preregistered deployment deadline")
+    mutable = {"campaign_id", "version", "market_pulse", "budget_window_start", "budget_handoff"}
+    if hash_obj({k: v for k, v in policy.items() if k not in mutable}) != hash_obj({k: v for k, v in old.items() if k not in mutable}):
+        raise ValueError("D164 must preserve source caps, configuration, venues and schedule")
+    discovery.validate(policy)
+    MP.validate(policy)
+    successors = [r["campaign"] for r in rows if isinstance(r["campaign"].get("budget_handoff"), dict)
+                  and r["campaign"]["budget_handoff"].get("source_campaign_id") == old["campaign_id"]]
+    if any(r["campaign_id"] != policy["campaign_id"] for r in successors):
+        raise ValueError("handoff source already has a successor")
     return chain
 
 

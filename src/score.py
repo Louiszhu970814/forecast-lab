@@ -63,6 +63,7 @@ from flab.itt_cohort import select_cohort  # noqa: E402
 from flab.itt_report import build_live_itt  # noqa: E402
 from flab.timeutil import parse_iso, to_iso, utc_now  # noqa: E402
 import numeric as N  # noqa: E402
+import market_round as MR  # noqa: E402
 
 VERSION = "score_v2"
 CDF_SCORE_VERSION = "cdf_score_v1"
@@ -787,11 +788,17 @@ def submitted_prediction_record(
     payload = sub.get("forecast_payload")
     if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], dict):
         return None, "missing_submitted_forecast_payload"
+    # The frozen fetched snapshot excludes any runtime round overlay.
     frozen_snap = sub.get("snapshot")
     if frozen_snap is not None and frozen_snap != snap:
         return None, "submitted_snapshot_mismatch"
     try:
-        expected = S.forecast_payload(snap, final_agg)
+        if MR.is_refresh(sub) or MR.is_refresh(final_agg):
+            if not MR.is_market_pulse(snap) or MR.fields(sub) != MR.fields(final_agg):
+                return None, "submitted_round_mismatch"
+            expected = S.forecast_payload({**snap, **MR.fields(sub)}, final_agg)
+        else:
+            expected = S.forecast_payload(snap, final_agg)
     except Exception as exc:  # PrecheckError or malformed aggregate
         return None, f"submitted_payload_recompute_failed:{type(exc).__name__}"
     if expected != payload:
@@ -919,17 +926,24 @@ def evaluate_scoreboard(
         Keep non-numeric prompt segmentation unchanged.
         """
         pv = str(att.get("prompt_version") or "")
-        if pv not in ("repair_numeric_v1", "repair_numeric_v2"):
+        mp = MR.is_market_pulse(att)
+        if pv not in ("repair_numeric_v1", "repair_numeric_v2") and not (
+                mp and pv in ("repair_v1", "repair_v2")):
             return pv
         tier = att.get("tier")
         expected = (("forecast_numeric_v1", "forecast_numeric_v2") if tier == 1 else
                     ("reconcile_numeric_v1", "reconcile_numeric_v2") if tier == 2 else ())
+        if mp:
+            if pv in ("repair_v1", "repair_v2"):
+                expected = ("forecast_v2",) if tier == 1 else ("reconcile_v1",) if tier == 2 else ()
+            expected = (*expected, *(MR.prompt_version(att, base) for base in expected))
         prev_id = att.get("prev_attempt_id")
         prev = attempt_by_id.get(prev_id) if isinstance(prev_id, str) else None
         if (prev is None or prev_id in duplicate_attempt_ids or prev.get("type") != "forecast_attempt"
                 or not all(att.get(k) is not None and att.get(k) == prev.get(k)
                            for k in ("question_id", "question_snapshot_id", "player", "tier"))
-                or prev.get("prompt_version") not in expected):
+                or prev.get("prompt_version") not in expected
+                or (mp and MR.identity(att) != MR.identity(prev))):
             return "unknown"
         return str(prev["prompt_version"])
 
@@ -964,7 +978,7 @@ def evaluate_scoreboard(
 
     min_dt = datetime.min.replace(tzinfo=timezone.utc)
     submitted_intent_by_qid: Dict[int, Dict[str, Any]] = {}
-    submitted_sort_by_qid: Dict[int, Tuple[int, datetime, int]] = {}
+    submitted_sort_by_qid: Dict[int, Tuple[int, int, datetime, int]] = {}
     for idx, row in enumerate(submissions):
         iid = row.get("intent_id")
         st = _status(row)
@@ -975,7 +989,10 @@ def evaluate_scoreboard(
                 row_dt = _parse_iso_safe(row.get("at") or row.get("created_at_utc") or base.get("at")) or min_dt
                 # Live submissions (forecast_ok / comment_ok -> 1) always take precedence over dry_run (0)
                 live_rank = 0 if st == "dry_run" else 1
-                sort_k = (live_rank, row_dt, idx)
+                # A late initial-round comment receipt cannot revert the
+                # actual final forecast after an acknowledged D164 refresh.
+                refresh_rank = int(live_rank == 1 and MR.is_market_pulse(base) and MR.is_refresh(base))
+                sort_k = (live_rank, refresh_rank, row_dt, idx)
                 if qid not in submitted_sort_by_qid or sort_k >= submitted_sort_by_qid[qid]:
                     submitted_sort_by_qid[qid] = sort_k
                     cand_sub_ids = tuple(sorted({
@@ -1029,6 +1046,7 @@ def evaluate_scoreboard(
         *,
         qid: int,
         canonical_snap_id: str,
+        round_identity: tuple | None = None,
     ) -> Tuple[bool, Optional[str], Set[str]]:
         """Validate all transitive prev_attempt_id and input_attempt_ids predecessors of `root_att`.
 
@@ -1044,6 +1062,8 @@ def evaluate_scoreboard(
 
         def _visit(cur_att: Dict[str, Any], is_root: bool) -> Optional[str]:
             cur_id = str(cur_att.get("attempt_id") or "")
+            if round_identity is not None and MR.identity(cur_att) != round_identity:
+                return f"mismatched_attempt_round:{cur_id}"
             c_state = color.get(cur_id, WHITE)
             if c_state == GRAY:
                 return f"cyclic_attempt_dependency:{cur_id}"
@@ -1153,6 +1173,7 @@ def evaluate_scoreboard(
             or raw_final_agg.get("question_snapshot_id") != canonical_snap_id
             or raw_final_agg.get("stage") not in (None, "final")
             or raw_final_agg.get("status") not in (None, "ready")
+            or (MR.is_market_pulse(snap) and MR.identity(raw_final_agg) != MR.identity(sub))
         ):
             scoring_errors["final_aggregate"] = "invalid_or_unready_submitted_aggregate"
             _record_rejection(qid, "invalid_or_unready_submitted_aggregate")
@@ -1203,7 +1224,8 @@ def evaluate_scoreboard(
                     seen_direct_players.add(p)
 
                     anc_ok, anc_err, t1_ancs = _validate_attempt_ancestors(
-                        att, qid=qid, canonical_snap_id=canonical_snap_id
+                        att, qid=qid, canonical_snap_id=canonical_snap_id,
+                        round_identity=MR.identity(sub) if MR.is_market_pulse(snap) else None
                     )
                     if not anc_ok:
                         scoring_errors["final_aggregate"] = anc_err or f"invalid_dependency:{aid}"
@@ -1227,6 +1249,7 @@ def evaluate_scoreboard(
                             t1_att is None
                             or t1_att.get("question_id") != qid
                             or t1_att.get("question_snapshot_id") != canonical_snap_id
+                            or (MR.is_market_pulse(snap) and MR.identity(t1_att) != MR.identity(raw_final_agg))
                             or t1_att.get("tier") != 1
                             or t1_att.get("player") not in PLAYERS
                             or not _is_usable_forecast(t1_att, tainted_ids)
@@ -1268,6 +1291,7 @@ def evaluate_scoreboard(
                             or a.get("stage") != "tier1"
                             or a.get("status") not in (None, "ready")
                             or a.get("aggregation_version") != final_agg.get("aggregation_version")
+                            or (MR.is_market_pulse(snap) and MR.identity(a) != MR.identity(sub))
                         ):
                             continue
                         a_dt = _parse_iso_safe(a.get("created_at_utc") or a.get("at"))
@@ -1325,6 +1349,7 @@ def evaluate_scoreboard(
                     c_att is None
                     or c_att.get("question_id") != qid
                     or c_att.get("question_snapshot_id") != canonical_snap_id
+                    or (MR.is_market_pulse(snap) and MR.identity(c_att) != MR.identity(raw_final_agg))
                 ):
                     continue
                 prov_atts.append(c_att)
@@ -1439,6 +1464,17 @@ def evaluate_scoreboard(
             "scores": series_scores,
             "scoring_errors": scoring_errors,
         })
+
+    # The existing question-level report follows the latest successfully submitted
+    # round. Keep D164 refresh and its initial answer separate even on the same
+    # snapshot ID. Full source ledgers remain available for the distinct D164 paired
+    # analysis, lifecycle/usage audit, and the frozen D128 cohort below.
+    def reported_round(row):
+        sub = submitted_intent_by_qid.get(row.get("question_id"))
+        return sub is None or not MR.is_market_pulse(sub) or MR.identity(row) == MR.identity(sub)
+
+    forecasts = [f for f in forecasts if reported_round(f)]
+    aggregates = [a for a in aggregates if reported_round(a)]
 
     # Ledger-wide escalation & resource accounting (PLAN §4.3 D52)
     escalated_qids_all: Set[int] = set()

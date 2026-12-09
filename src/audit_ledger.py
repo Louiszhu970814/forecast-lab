@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+import market_round as MR
 from flab.ids import hash_obj
 from flab.jsonl import append_record, read_records
 from flab.timeutil import parse_iso, to_iso, utc_now
@@ -101,6 +102,8 @@ class ImpactGraph:
                 for field in ("question_id", "question_snapshot_id", "post_id", "tournament_id"):
                     if child_record.get(field) != parent_record.get(field):
                         raise LedgerError(f"incompatible {field} on edge {parent} -> {key}")
+                if MR.identity(child_record) != MR.identity(parent_record):
+                    raise LedgerError(f"incompatible forecast round on edge {parent} -> {key}")
                 self.children[parent].add(key)
         # Kahn's algorithm also handles long chains without recursive stack limits.
         remaining = {key: len(parents) for key, parents in self.parents.items()}

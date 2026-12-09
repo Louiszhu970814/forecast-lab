@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import aggregate as A
 import audit_ledger as L
 import numeric as N
+import market_round as MR
 from flab.config import PLAYERS, load_agg_config
 from flab.ids import new_id
 from flab.timeutil import to_iso, utc_now
@@ -208,6 +209,10 @@ def _fallback(snapshot: dict, aggregate: dict, attempts: list[dict], view, *, no
 
 
 def build(snapshot: dict, aggregate: dict, records: list[dict], audit_events: list[dict], *, now=None) -> dict:
+    if not MR.matches(aggregate, snapshot):
+        raise CommentError("aggregate round mismatch")
+    if MR.is_refresh(snapshot) and aggregate.get("fallback_version") is not None:
+        raise CommentError("refresh cannot use deadline fallback")
     graph = L.ImpactGraph(records)
     view = graph.attempt_audit_view(audit_events)
     attempts = [r for r in records if r.get("type") == "forecast_attempt"]
@@ -237,6 +242,8 @@ def build(snapshot: dict, aggregate: dict, records: list[dict], audit_events: li
               "Missing lines: " + (", ".join(missing) if missing else "none") + "."]
     if snapshot.get('post_type') == 'group_of_questions':
         header.insert(0, f"Question {snapshot['question_id']}: {plain(snapshot['title'])}")
+    if MR.is_refresh(snapshot):
+        header.insert(0, "Pre-close update (market_pulse_v2)")
     explanations, details, markets, sources = [], [], [], []
     for r in selected:
         label = player_label(r)
@@ -286,6 +293,6 @@ def build(snapshot: dict, aggregate: dict, records: list[dict], audit_events: li
     return {"type": "comment", "record_id": new_id("comment"), "version": VERSION, "mode": "local",
             "created_at_utc": to_iso(now or utc_now()), "question_id": snapshot["question_id"],
             "question_snapshot_id": snapshot["snapshot_id"], "aggregate_id": aggregate["record_id"],
-            "input_attempt_ids": aggregate["input_attempt_ids"], "text": text,
+            "input_attempt_ids": aggregate["input_attempt_ids"], "text": text, **MR.fields(snapshot),
             "text_sha256": hashlib.sha256(text.encode()).hexdigest(), "omitted_sections": omitted,
             "explanation_excerpt_limit": excerpt_limit, "submission_eligible": False}

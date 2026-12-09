@@ -51,6 +51,7 @@ from flab.timeutil import parse_iso, to_iso, utc_now  # noqa: E402
 from flab.submission_identity import submission_identity, is_snapshotless_probe, submission_status  # noqa: E402
 from metaculus import MetaculusClient, _default_opener  # noqa: E402
 import numeric as N  # noqa: E402
+import market_round as MR  # noqa: E402
 
 VERSION = "resolve_v3"
 DEFAULT_DATA_DIR = _REPO_ROOT / "data"
@@ -320,6 +321,7 @@ def _select_candidates_with_diagnostics(
     submitted_snap_by_qid: Dict[int, Optional[str]] = {}
     submitted_mode_by_qid: Dict[int, Any] = {}
     submitted_real_by_qid: Dict[int, bool] = {}
+    submitted_refresh_qids: set[int] = set()
     intents_by_id: Dict[str, Dict[str, Any]] = {}
     diagnostics: List[Dict[str, Any]] = []
 
@@ -342,6 +344,11 @@ def _select_candidates_with_diagnostics(
                 is_real = st in SUBMITTED_STATUSES
                 if submitted_real_by_qid.get(qid, False) and not is_real:
                     continue
+                is_refresh = is_real and MR.is_market_pulse(base) and MR.is_refresh(base)
+                if qid in submitted_refresh_qids and not is_refresh:
+                    continue  # An initial comment readback is not a later forecast.
+                if is_refresh:
+                    submitted_refresh_qids.add(qid)
                 identity = submission_identity(r, base)
                 submitted_snap_by_qid[qid] = identity["question_snapshot_id"]
                 submitted_mode_by_qid[qid] = identity["mode"]

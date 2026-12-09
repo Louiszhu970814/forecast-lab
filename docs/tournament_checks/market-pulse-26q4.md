@@ -7,7 +7,7 @@
 | bot／人類身分 | [本季公告](https://www.metaculus.com/notebooks/46009/market-pulse-challenge-26q4/)明許 bot 競逐同一 $7,500 獎池，每人只選 bot 或一般使用者一種。用既有 bot 311763，不以 Louis 人類帳號參加本季。 |
 | 參賽入口／費用 | [通用競賽規則](https://www.metaculus.com/tournament-rules/)免費；提交賽事作品即構成參賽與接受規則。本季公告直接指向題目開始預測，未列額外報名表。Follow／is_subscribed 只代表追蹤，不當作報名回執。以正式預測受理作為實際參與證據。 |
 | 計分時點 | [本季賽事完整描述](https://www.metaculus.com/tournament/market-pulse-26q4/)：各子題截止時 spot scores 加總；提前結算則取結算前一刻。頁面 12/21 為最後獎金參與日期，API project close_date 不能代替子題截止。 |
-| 次數／更新 | 本季規則沒有最低更新次數，也沒有 FutureEval 每題一次的限制。[資源頁](https://www.metaculus.com/notebooks/38928/aib-resource-page/)的 Market Pulse 概述說需要持續更新；同頁 Competition Rules 明列適用 MiniBench／季賽。據本季明示的 spot 計分與未訂頻率，本窗口採首次有餘裕作答、更新 0 次的有限策略；這是工程／額度選擇，不把概述說成不存在、不宣稱已確認官方豁免或最佳競爭策略。 |
+| 次數／更新 | 本季規則沒有最低更新次數，也沒有 FutureEval 每題一次的限制。[資源頁](https://www.metaculus.com/notebooks/38928/aib-resource-page/)的 Market Pulse 概述說需要持續更新；同頁 Competition Rules 明列適用 MiniBench／季賽。據本季明示的 spot 計分與未訂頻率，D139 原窗口採首次有餘裕作答、更新 0 次的有限策略；D164 候選在初答成功後仍開放時，截止前 6 小時內以剩餘容量最多獨立重算並更新一次，失敗保留初答；這是工程／額度選擇，不把概述說成不存在、不宣稱已確認官方豁免或最佳競爭策略。 |
 | 題型／歸屬 | 官方 API 確認 project 33131／slug。11/05 04:59Z listing 包含 12 組、69 個 child（含組內已關閉子題），不是全都開放。舊公告 65 是預定數，程式不硬編碼總題數。M5 numeric／discrete 已有，D139 補題組映射。 |
 | 留言 | 本季未另外規定留言格式；採既有 bot 透明度做法，每個子題附私人推理留言，明示子題 ID；保留提交 hash／讀回。未發公開宣傳或私訊。 |
 | 人類介入／來源 | 本季明允 bot；本專案沿最嚴格既有約束：不預覽開放／即將開放 bot 答案、不逐題調整、不人工提交。官方 FutureEval 規則允許公共來源；本季未加來源禁令，本專案仍排除 Metaculus 社群預測並只讀公共網頁，不交易或下注。 |

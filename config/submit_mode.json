@@ -3,9 +3,9 @@
   "approved_bot_id": 311763,
   "live_window": {
     "version": "live_window_v1",
-    "campaign_id": "auto_20261208T0400Z",
-    "campaign_sha256": "9a345dcd70382553388a104a7b0dfca2438a486b085ecd3194d905d788df2771",
-    "start": "2026-12-08T04:00:00.000Z",
+    "campaign_id": "d164_market_pulse_20261209T011142Z",
+    "campaign_sha256": "c77ce15fbea953a0292298d1a98a7ab68f87c39f5c88fdbc801174ff73bc781f",
+    "start": "2026-12-09T01:11:42.355Z",
     "end": "2026-12-15T04:00:00.000Z"
   }
 }

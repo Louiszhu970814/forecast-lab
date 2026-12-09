@@ -22,6 +22,7 @@ import escalate as E
 import forecast as F
 import validate as V
 import numeric as N
+import market_round as MR
 from flab.config import PLAYERS, load_submit_mode
 from flab.ids import hash_obj, new_id
 from flab.jsonl import append_record
@@ -95,11 +96,14 @@ def prepare(snapshot: dict[str, Any], records: list[dict[str, Any]], events: lis
     prompt = string.Template((F.PROMPTS / f"{prompt_version}.md").read_text()).substitute(
         today_utc=now.date().isoformat(), delimiter=delimiter,
         input_json=json.dumps(payload, ensure_ascii=False, allow_nan=False))
+    prompt = MR.extend_prompt(snapshot, prompt, F.PROMPTS)
+    prompt_version = MR.prompt_version(snapshot, prompt_version)
     own = next((r for r in selected if r["player"] == player), None)
     input_ids = list(order.values())
     relevant = [e for e in view if e["attempt_id"] in input_ids]
     rec = {"type": "reconciliation_inputs", "record_id": new_id("recon"), "version": VERSION,
            "created_at_utc": to_iso(now), "mode": "local", "player": player,
+           **MR.fields(snapshot),
            "question_id": snapshot["question_id"], "question_snapshot_id": snapshot["snapshot_id"],
            "snapshot_sha256": hash_obj(snapshot), "run_config_sha256": hash_obj(cfg),
            "prompt_version": prompt_version, "prompt": prompt,
@@ -124,7 +128,7 @@ def revalidate(bundle: dict[str, Any], snapshot: dict[str, Any], records: list, 
     if hash_obj({k: v for k, v in bundle.items() if k != "content_sha256"}) != bundle.get("content_sha256"):
         raise ValueError("reconciliation input record changed")
     if bundle["version"] != VERSION or bundle["snapshot_sha256"] != hash_obj(snapshot) \
-            or bundle["run_config_sha256"] != hash_obj(cfg):
+            or bundle["run_config_sha256"] != hash_obj(cfg) or not MR.matches(bundle, snapshot):
         raise InputsUnavailable("frozen reconciliation version, snapshot or config changed")
     attempts, view = state(records, events)
     event_by_id = {e["audit_event_id"]: e for e in events}
@@ -173,6 +177,7 @@ def run(ctx: F.Context, snapshot: dict[str, Any], *,
         summary = {"type": "reconciliation_run", "record_id": new_id("rr"), "version": VERSION,
                    "run_id": ctx.run_id, "player": ctx.player, "question_id": snapshot["question_id"],
                    "question_snapshot_id": snapshot["snapshot_id"], "mode": "local",
+                   **MR.fields(snapshot),
                    "started_at_utc": to_iso(ctx.now()), "preflight": ctx.preflight.summary(), "admissions": []}
 
         def load() -> tuple[list, list]:
@@ -197,8 +202,9 @@ def run(ctx: F.Context, snapshot: dict[str, Any], *,
             gates()
             records, events = load()
             attempts, view = state(records, events)
-            past = F.history(ctx.forecasts_log, ctx.player, snapshot["question_id"], tier=2)
-            if ctx.continuous:
+            past = [r for r in F.history(ctx.forecasts_log, ctx.player, snapshot["question_id"], tier=2)
+                    if MR.matches(r, snapshot)]
+            if ctx.continuous or MR.is_refresh(snapshot):
                 past = [r for r in past if r.get("question_snapshot_id") == snapshot["snapshot_id"]]
             # An excluded first valid answer never frees a slot for a different tier-2 answer.
             if any(r.get("validation_status") == V.VALID for r in past):
@@ -212,7 +218,8 @@ def run(ctx: F.Context, snapshot: dict[str, Any], *,
                 stable["escalation"] = {k: v for k, v in candidate["escalation"].items() if k != "evaluated_at_utc"}
                 candidate["evaluation_sha256"] = hash_obj(stable)
                 prior_candidate = next((r for r in reversed(_read(aggregates_log))
-                    if r.get("stage") == "tier1" and r.get("question_id") == snapshot["question_id"]), None)
+                    if r.get("stage") == "tier1" and r.get("question_id") == snapshot["question_id"]
+                    and MR.matches(r, snapshot)), None)
                 if prior_candidate is None or prior_candidate.get("evaluation_sha256") != candidate["evaluation_sha256"]:
                     append_record(aggregates_log, candidate)
                 else:
@@ -235,7 +242,9 @@ def run(ctx: F.Context, snapshot: dict[str, Any], *,
                     raise F.QuestionDone("insufficient time for conservative tier-2 completion estimate")
                 bundles = [r for r in _read(bundles_log) if r.get("player") == ctx.player
                            and r.get("question_id") == snapshot["question_id"]
-                           and (not ctx.continuous or r.get("question_snapshot_id") == snapshot["snapshot_id"])]
+                           and MR.matches(r, snapshot)
+                           and (not (ctx.continuous or MR.is_refresh(snapshot))
+                                or r.get("question_snapshot_id") == snapshot["snapshot_id"])]
                 if len(bundles) > 1:
                     raise ValueError("multiple frozen input bundles for one line/question")
                 if past and not bundles:

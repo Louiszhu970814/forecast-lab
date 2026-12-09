@@ -13,10 +13,10 @@ SETTING = {'version': VERSION, 'interval_s': 1800, 'short_window_interval_s': 30
 
 def validate(policy):
     setting = policy.get('discovery')
-    if setting is not None and (policy.get('version') != 'continuous_v11' or setting != SETTING):
+    if setting is not None and (policy.get('version') not in ('continuous_v11', 'continuous_v12') or setting != SETTING):
         raise ValueError('D139 requires the exact bounded discovery_v1 policy')
-    if policy.get('version') == 'continuous_v11' and setting != SETTING:
-        raise ValueError('continuous_v11 requires discovery_v1')
+    if policy.get('version') in ('continuous_v11', 'continuous_v12') and setting != SETTING:
+        raise ValueError('continuous_v11/v12 requires discovery_v1')
 
 
 def policy_hash(policy):
@@ -197,4 +197,54 @@ def needs_cycle(root, policy, now):
     finished = {r['attempt_id'] for r in read_complete(root/'forecasts.jsonl')}
     if any(r['attempt_id'] not in finished for r in starts):
         return True
+    import market_policy as MP
+    if policy.get('version') == MP.CAMPAIGN_VERSION_V2 and MP.refresh_enabled(policy) \
+            and refresh_actionable(root, state['known'], rows, now):
+        return True
     return bool(actionable_questions(root, state['known'], now))
+
+
+def refresh_actionable(root, known, submissions, now):
+    """Wake for an eligible MP refresh; the worker must refresh metadata before admission."""
+    import market_policy as MP
+    import mp_refresh as R
+    from flab.config import load_run_config
+    from poll_questions import latest_snapshots
+    from validate import submit_deadline
+    events = read_complete(root / 'market_pulse_refresh.jsonl')
+    # A completed scan may no longer include a closed/removed question. Its
+    # durable started round still needs the scheduler's terminal disposition.
+    active = {r['question_id']: r for r in events}
+    if any(r.get('type') == R.STARTED and R.initial_links(submissions, qid)
+           for qid, r in active.items()):
+        return True
+    snaps = latest_snapshots(root / 'questions.jsonl')
+    for entry in known:
+        qid = entry['question_id']
+        if entry.get('ground') != 'market_pulse' or entry.get('tournament_id') != MP.PROJECT_ID:
+            continue
+        if not R.initial_links(submissions, qid):
+            continue
+        event = R.state(events, qid)
+        if event and event.get('type') == 'market_pulse_refresh_finished':
+            # Publication and intent creation are separate durable operations.
+            # Wake after a crash in between, rather than treating the initial
+            # comment_ok as proof that the published refresh was sent.
+            aggregate_id = event.get('aggregate_id')
+            snap = {**(snaps.get(qid) or entry), 'status': entry.get('status')}
+            deadline = submit_deadline(snap, load_run_config()['deadlines'])
+            if event.get('reason') == 'offer_published' and aggregate_id and deadline and now < deadline and \
+                    R.in_window(snap, now) and \
+                    not any(s.get('aggregate_id') == aggregate_id and
+                            (s.get('status') in ('intent', 'dry_run') or
+                             (s.get('status') == 'rejected_precheck' and s.get('permanent') is True)) for s in submissions):
+                return True
+            continue
+        snap = {**(snaps.get(qid) or entry), 'status': entry.get('status')}
+        if not R.in_window(snap, now):
+            continue
+        if event and event.get('type') == 'market_pulse_refresh_skipped' and \
+                event.get('question_snapshot_id') == snap.get('snapshot_id'):
+            continue  # cadence can still discover a revised close time
+        return True
+    return False

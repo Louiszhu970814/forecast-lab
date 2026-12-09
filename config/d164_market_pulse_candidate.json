@@ -1,0 +1,14 @@
+{
+  "version": "continuous_v12",
+  "market_pulse": {
+    "version": "market_pulse_v2",
+    "project_id": 33131,
+    "slug": "market-pulse-26q4",
+    "first_forecast": "first_eligible_spare_capacity",
+    "updates": 1,
+    "comment": "private_per_child",
+    "priority": "after_main_and_minibench",
+    "reserve_both_tiers_for_expected_arrivals": true,
+    "refresh_before_close_s": 21600
+  }
+}

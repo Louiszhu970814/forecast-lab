@@ -142,11 +142,20 @@
 - **主賽與擴充啟用**：啟用 FutureEval 主賽＋MiniBench（[D137](D137-MAIN-LAUNCH.md)），隨後啟用 30 分鐘新題搜尋（60 秒 heartbeat）、Market Pulse 26Q4 機器人參賽與 `human_advice.py` 人類賽手動參考入口（[D139](D139-EXPANSION.md)）。
 - **資料無損封存**：兩份大型覆蓋率模擬檔與一份重複 CLI 候選檔已完成無損封存與去重（`data/` 約減 769 MB），還原方式見 [D138](D138-DATA-CLEANUP.md)（請保留 `data/archive/d138/`、`data/operations/d138-data-cleanup-20261105/` 及對應 `.archived.json`）。
 
-## D163（2026-12-08 台北深夜，Claude）— 已套用，尚未 commit
+## D163（2026-12-08 台北深夜，Claude）— 已套用、commit 255928b、已 push
 
 - A1（二元 `agg_v2` 三線中位數＋`shadow_aggregates.agg_v1`）與 B（`forecast/reconcile/repair_numeric_v2`）由 GPT-6.2 Sol ultra 實作、Claude 審查並補強 `escalate.py`（舊紀錄無影子值時退回 `probability`）。
 - 2026-12-08T15:59:28Z 持 8 把鎖一次套用（第 1 次即取得）；備份與 manifest：`data/operations/d163-agg-median-20261208/`。套用後 live 完整離線測試 3860 passed。
 - 套用後首輪 cycle（15:59:53Z）為 `attention`：47149 的舊 offer（agg_1796149489984，12-01 18:24Z）被新守門擋下（需 agg_v2＋影子）。該題已於 2026-12-01T18:53Z 關閉，12-01 當天已因「question is not open」被拒；這次只是套用後重新評估一次並留下終態拒絕，不是漏送，不需處理。之後至 17:48Z 共 54 輪 cycle 皆 `complete`、無錯誤。
 - 待辦：觀察第一筆 `agg_v2` 新整合是否帶影子值（至 17:51Z 尚無新題目，0 筆）。
-- 已 commit（見 git log：feat: D163 …）；push 待 Louis 指示。
-- D164（Market Pulse，Gemini Neon xhigh）報告已完成：`data/operations/d164-market-pulse-review-20261208/gemini_report.md`。主要結論：零更新的過時損失（約 −6.6 分／題，集中在雙週金融題）與 VIX 盤中最高值、HY OAS 錨定。尚未由 Claude 審查推論，也未向 Louis 提出選項（改排程須 Louis 決定、升版與事先登記）。
+- 已 commit `255928b` 並 push（Louis 指示）。
+- D164（Market Pulse，Gemini Neon xhigh）報告已完成：`data/operations/d164-market-pulse-review-20261208/gemini_report.md`。主要結論：零更新的過時損失（約 −6.6 分／題，集中在雙週金融題）與 VIX 盤中最高值、HY OAS 錨定。Claude 審查見同資料夾 `claude_review.md`（衡量期在截止後才開始，running max 硬下界不適用；Wave 2 Gemini 缺席是訂閱耗盡，非故障）。
+- **D164 Louis 決定（2026-12-08 UTC 約 18:30）**：Market Pulse 升版為「截止前重算＋專屬提示」，重算輪沿用現行第 2 層觸發。本季只剩 9 題（12-14 16:00～17:00Z 開題，12-18 04:00Z 一題、12-21 04:00Z 八題截止），須在 **2026-12-14 16:00Z 前**套用，避免看到這些題的機器人輸出後才改機器人（硬性規則 2）。規格：`docs/tasks/D164-MARKET-PULSE-REFRESH.md`；GPT-6.2 Sol ultra 在暫存複本實作，Claude 審查並持鎖套用。
+
+## D164（2026-12-09 UTC，Claude）— Market Pulse 截止前重算＋專屬提示（已套用）
+
+- GPT-6.2 Sol ultra 實作於 `scratchpad/d164_stage`（報告 `D164_REPORT.md`）；Claude 審查 submit／scheduler／continuous／cycle／aggregate／comment／discovery 差異，補 `d164_handoff.idle_metadata`：非 MP、題目已關閉的 `unknown` intent（47077）只列出不阻擋，另加 3 個參數化測試。
+- live 資料 APFS 複本 dry-run 與 `--apply` 皆通過：三線本週已用各 6、上限 200、根計數起點 12-08 04:00Z 不變；帳冊僅追加；模擬 12-15 04:00Z 續期後仍為 `continuous_v12`／`market_pulse_v2`。
+- 套用程式：`data/operations/d164-market-pulse-refresh-20261209/apply.py`（先持 8 鎖安裝檔案＋smoke，再以 `d164_handoff.py --apply` 接續）。期限 2026-12-14 16:00Z。
+- **已套用**：2026-12-09T01:11:42Z 安裝（8 鎖、smoke 通過）並接續為 `d164_market_pulse_20261209T011142Z`（`continuous_v12`），三線本週已用各 6；live 完整離線測試 3955 passed；套用後首輪 cycle complete。
+- 待觀察：12-14 16:00～17:00Z 最後一波 9 題初答；12-17 22:00Z（46211）與 12-20 22:00Z（其餘 8 題）起的重算是否開始、送出（看 `data/market_pulse_refresh.jsonl` 與 submissions 的 `round: refresh`，**不讀預測內容**）。結算後依 PLAN §4.3 D164 事先登記做描述性分析。

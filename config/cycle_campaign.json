@@ -1,12 +1,12 @@
 {
-  "version": "continuous_v11",
-  "campaign_id": "auto_20261208T0400Z",
+  "version": "continuous_v12",
+  "campaign_id": "d164_market_pulse_20261209T011142Z",
   "venues": [
     "main",
     "minibench",
     "market_pulse"
   ],
-  "budget_window_start": "2026-12-08T04:00:00.000Z",
+  "budget_window_start": "2026-12-09T01:11:42.355Z",
   "budget_window_end": "2026-12-15T04:00:00.000Z",
   "weekly_attempt_caps": {
     "claude": 200,
@@ -26,15 +26,23 @@
     "heartbeat_s": 60
   },
   "market_pulse": {
-    "version": "market_pulse_v1",
+    "version": "market_pulse_v2",
     "project_id": 33131,
     "slug": "market-pulse-26q4",
     "first_forecast": "first_eligible_spare_capacity",
-    "updates": 0,
+    "updates": 1,
     "comment": "private_per_child",
     "priority": "after_main_and_minibench",
-    "reserve_both_tiers_for_expected_arrivals": true
+    "reserve_both_tiers_for_expected_arrivals": true,
+    "refresh_before_close_s": 21600
   },
   "renewed_from": "auto_20261201T0400Z",
-  "renewal_authorization": "PLAN D149"
+  "renewal_authorization": "PLAN D149",
+  "budget_handoff": {
+    "version": "budget_handoff_v9",
+    "source_campaign_id": "auto_20261208T0400Z",
+    "source_sha256": "9a345dcd70382553388a104a7b0dfca2438a486b085ecd3194d905d788df2771",
+    "accounting_start": "2026-12-08T04:00:00.000Z",
+    "authorization": "PLAN D164"
+  }
 }

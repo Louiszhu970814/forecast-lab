@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import discovery as D
 import market_policy as MP
+import mp_refresh as MPR
 import threading
 from collections import Counter
 from datetime import timedelta
@@ -25,6 +26,7 @@ from submit import probe_reservations
 from submit_contract import own_forecast_records
 
 VERSION = "continuous_v11"
+REFRESH_VERSION = "continuous_v12"
 MAIN_SITE_VERSION = "main_site_trial_v1"
 # Competition questions are open three hours; a new main-site pick must leave at least
 # that window minus the run_config submit margins (20 + 5 minutes) before its deadline.
@@ -52,8 +54,8 @@ def validate_main_site_policy(policy):
 
 def register(root: Path, policy: dict, *, now=utc_now):
     """Freeze an explicit budget window and venue selection before polling any outputs."""
-    if policy.get("version") not in ("continuous_v2", "continuous_v3", "continuous_v4", "continuous_v5", "continuous_v6", "continuous_v7", "continuous_v8", "continuous_v9", "continuous_v10", VERSION) or not isinstance(policy.get("campaign_id"), str) or not policy["campaign_id"]:
-        raise ValueError("continuous_v2 through continuous_v11 campaign identity required")
+    if policy.get("version") not in ("continuous_v2", "continuous_v3", "continuous_v4", "continuous_v5", "continuous_v6", "continuous_v7", "continuous_v8", "continuous_v9", "continuous_v10", VERSION, REFRESH_VERSION) or not isinstance(policy.get("campaign_id"), str) or not policy["campaign_id"]:
+        raise ValueError("continuous_v2 through continuous_v12 campaign identity required")
     if "rollover" in policy:
         raise ValueError("resolve the rollover template before registering a window")
     start, end = parse_iso(policy["budget_window_start"]), parse_iso(policy["budget_window_end"])
@@ -228,9 +230,13 @@ class Poller:
         selected, posts, accepted = {}, {}, []
         seen = set()
         committed = committed_questions(self.root)
+        refresh_enabled = MP.refresh_enabled(self.policy)
+        submissions = read_complete(self.root / "submissions.jsonl") if refresh_enabled else []
+        rounds = read_complete(self.root / MPR.LOG) if refresh_enabled else []
         for entry in state['known']:
             role, project, qid = entry['ground'], entry['tournament_id'], entry['question_id']
-            if qid in committed or qid in seen:
+            refresh = refresh_enabled and role == "market_pulse" and MPR.can_poll(submissions, rounds, qid)
+            if (qid in committed and not refresh) or qid in seen:
                 continue
             seen.add(qid)
             if role not in self.policy['venues'] or not cfg['tournaments'].get(role, {}).get('submit_whitelisted'):
@@ -238,7 +244,7 @@ class Poller:
             if entry.get('status') != 'open':
                 continue
             close = entry.get('scheduled_close_time')
-            if close and self.now() >= parse_iso(close):
+            if close and self.now() >= parse_iso(close) and not refresh:
                 continue
             post_id = entry['post_id']
             if post_id not in posts:
@@ -531,8 +537,50 @@ class Queue:
                        and r.get("intent_id") not in started_or_abandoned]
             cfg = load_run_config()
             result, self.fallbacks = {}, {}
+            refresh_enabled = MP.refresh_enabled(self.campaign)
+            rounds = read_complete(self.root / MPR.LOG) if refresh_enabled else []
             for qid, snap in current.items():
                 previous = states.get(qid)
+                links = (MPR.initial_links(submissions, qid) if refresh_enabled and snap["ground"] == "market_pulse"
+                         and snap["tournament_id"] == MP.PROJECT_ID and qid in committed else None)
+                if links is not None:
+                    # Retain the initial round's legacy committed queue state. Refresh
+                    # lifecycle is separate, including on the same question snapshot.
+                    changed = previous is not None and previous["observed_snapshot_id"] != snap["snapshot_id"]
+                    if previous is None:
+                        self.new.add(qid)
+                    if changed:
+                        self.revised.add(qid)
+                    if previous is None or changed or previous["action"] != "already_submitted":
+                        append_record(self.root / "question_queue.jsonl", {"type": "queue_state", "version": VERSION,
+                            "question_id": qid, "observed_snapshot_id": snap["snapshot_id"], "bound_snapshot_id": None,
+                            "action": "already_submitted", "at": to_iso(self.now())})
+                    item = {**snap, **links, "forecast_scope": "snapshot"}
+                    prior_round = MPR.state(rounds, qid)
+                    kind = prior_round.get("type")
+                    if kind == MPR.FINISHED:
+                        continue
+                    if kind == MPR.STARTED:
+                        if (prior_round["question_snapshot_id"] != snap["snapshot_id"]
+                                or any(prior_round.get(k) != v for k, v in links.items())
+                                or not MPR.in_window(snap, self.now())):
+                            MPR.record(self.root, {**prior_round, "snapshot_id": prior_round["question_snapshot_id"]},
+                                       MPR.FINISHED, self.now(), reason="snapshot_or_window_changed",
+                                       observed_snapshot_id=snap["snapshot_id"])
+                            continue
+                        result[qid] = item
+                        continue
+                    if not MPR.in_window(snap, self.now()):
+                        continue
+                    if kind == MPR.SKIPPED and prior_round["question_snapshot_id"] == snap["snapshot_id"]:
+                        continue
+                    deadline = F.decision_deadline(snap, cfg)
+                    estimate = max(B.duration_estimate(attempts, p, 1, cfg) for p in PLAYERS)
+                    if F.eligible(snap, cfg, self.now()) or deadline is None or (deadline - self.now()).total_seconds() <= estimate:
+                        MPR.record(self.root, item, MPR.SKIPPED, self.now(), reason="insufficient_research_time_or_unsupported")
+                        continue
+                    result[qid] = item
+                    continue
                 old = stored.get((previous or {}).get("bound_snapshot_id"))
                 if previous and previous["action"] == "already_submitted":
                     # The frozen state has no bound snapshot. Recover its last binding
@@ -604,4 +652,11 @@ class Queue:
                         self.fallbacks[qid] = item
                     else:
                         result[qid] = item
+            if refresh_enabled:
+                started = {r["question_id"] for r in rounds if r.get("type") == MPR.STARTED}
+                for qid in started - set(current):
+                    prior_round = MPR.state(rounds, qid)
+                    if prior_round.get("type") == MPR.STARTED:
+                        MPR.record(self.root, {**prior_round, "snapshot_id": prior_round["question_snapshot_id"]},
+                                   MPR.FINISHED, self.now(), reason="question_no_longer_open_or_available")
             return result

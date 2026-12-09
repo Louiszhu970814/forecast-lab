@@ -17,6 +17,8 @@ from typing import Protocol
 
 import aggregate as A
 import comment as C
+import market_policy as MP
+import market_round as MR
 from forecast import Lock, PreflightError
 from flab.config import load_submit_mode, load_tournaments, load_run_config
 from flab.ids import hash_obj, new_id, sha256_hex
@@ -31,6 +33,7 @@ from question_mapping import select_question
 from submit_contract import ConfirmedFailure, Readback
 
 VERSION = "submit_v13"
+REFRESH_VERSION = "submit_v14"
 BUSY_EXIT_CODE = 75
 FORECAST_PATH = "/api/questions/forecast/"
 COMMENT_PATH = "/api/comments/create/"
@@ -213,9 +216,14 @@ class Submitter:
                     return last
             row = {k: intent.get(k) for k in ("intent_id", "mode", "bot_id", "tournament_id", "post_id",
                    "question_id", "question_snapshot_id", "options", "aggregate_id", "comment_hash")}
+            # A rejected candidate may carry malformed links: record only the
+            # supplied refresh markers; do not let logging itself raise.
+            if intent.get("round") == "refresh":
+                row.update({k: intent.get(k) for k in MR.REFRESH_FIELDS})
             if status in ("intent", "dry_run"):
                 row.update(copy.deepcopy(intent))
-            row.update(type="submission", record_id=new_id("submission"), version=VERSION,
+            row.update(type="submission", record_id=new_id("submission"),
+                       version=REFRESH_VERSION if intent.get("round") == "refresh" else VERSION,
                        at=to_iso(self.now()), status=status, state=status,
                        submission_id=intent.get("intent_id"), **extra)
             append_record(self.log, row)
@@ -289,13 +297,17 @@ class Submitter:
             raise PrecheckError("venue ID is not uniquely configured")
         name, entry = entries[0]
         if mode['mode']=='live' and name=='market_pulse':
-            import market_policy as MP
             try:
                 MP.validate(campaign)
                 if entry.get('id')!=MP.PROJECT_ID or entry.get('slug')!=MP.SETTING['slug']:
                     raise ValueError('Market Pulse identity changed')
             except ValueError as exc:
                 raise PrecheckError('Market Pulse contract unavailable') from exc
+        if intent.get("round") == "refresh":
+            if mode["mode"] != "live" or name != "market_pulse" or not MP.refresh_enabled(campaign):
+                raise PrecheckError("Market Pulse refresh contract unavailable")
+            if intent.get("allow_resubmit"):
+                raise PrecheckError("Market Pulse refresh is not a trial repeat")
         if mode["mode"] == "live" and name not in campaign.get("venues", []):
             raise PrecheckError("venue outside approved live campaign")
         if mode["mode"] == "trial":
@@ -341,6 +353,23 @@ class Submitter:
                 raise PrecheckError("snapshot not found in fetched question ledger")
             if any(type(snap.get(k)) is not int or snap[k] <= 0 for k in ("post_id", "question_id", "tournament_id")):
                 raise PrecheckError("invalid fetched target IDs")
+            try:
+                refresh = MR.fields(aggregate)
+            except ValueError as exc:
+                raise PrecheckError(str(exc)) from exc
+            if refresh:
+                if snap["tournament_id"] != MP.PROJECT_ID or load_submit_mode(self.config_dir)["mode"] != "live":
+                    raise PrecheckError("refresh requires live Market Pulse")
+                if any(not isinstance(refresh.get(k), str) or not refresh[k]
+                       for k in ("initial_aggregate_id", "initial_submission_id")) \
+                        or refresh["initial_aggregate_id"] == aggregate["record_id"]:
+                    raise PrecheckError("invalid refresh initial links")
+                if aggregate.get("fallback_version") is not None or aggregate.get("fallback") is not None:
+                    raise PrecheckError("Market Pulse refresh cannot use deadline fallback")
+                # Round metadata is run provenance, not mutable fetched question content.
+                snap = {**snap, **refresh}
+            # Keep the exact fetched snapshot frozen in the intent; scoring and
+            # other readers compare it byte-for-byte to questions.jsonl.
             payload = forecast_payload(snap, aggregate)
             if not comment or comment.get("version") != C.VERSION or comment.get("aggregate_id") != aggregate["record_id"] \
                     or comment.get("question_id") != snap["question_id"] \
@@ -349,6 +378,8 @@ class Submitter:
             text = comment.get("text")
             if not isinstance(text, str) or sha256_hex(text) != comment.get("text_sha256"):
                 raise PrecheckError("comment hash mismatch")
+            if refresh and not text.startswith(C.escape("Pre-close update (market_pulse_v2)") + "\n"):
+                raise PrecheckError("refresh comment marker missing")
             # Reuse comment_v1's full audit graph and exact adopted-input checks.
             # cycle.publish uses snapshot-scoped selection; fetched snapshots themselves
             # do not carry that runtime flag. Keep the full history for audit propagation.
@@ -361,7 +392,7 @@ class Submitter:
                               *aggregate_rows], audit_events, now=self.now())
             if text != rebuilt["text"] or comment.get("input_attempt_ids") != rebuilt["input_attempt_ids"]:
                 raise PrecheckError("comment differs from adopted local aggregate")
-            return snap, payload
+            return snapshots[aggregate["question_snapshot_id"]], payload
 
     def _candidate(self, aggregate, comment, snapshots):
         with transaction(self.root):
@@ -374,6 +405,7 @@ class Submitter:
                 raise PrecheckError(f"binary aggregate must use {A.BINARY_VERSION} with a recorded shadow for a new submission intent")
             mode = load_submit_mode(self.config_dir)
             return {"intent_id": new_id("intent"), "mode": mode["mode"], "bot_id": mode.get("approved_bot_id"),
+                    **MR.fields(aggregate),
                     **({"live_window_sha256": hash_obj(mode.get("live_window"))} if mode["mode"] == "live" else {}),
                     "aggregate_id": aggregate["record_id"], "comment_id": comment["record_id"],
                     "question_snapshot_id": snap["snapshot_id"], "snapshot": copy.deepcopy(snap),
@@ -407,7 +439,16 @@ class Submitter:
             rows = self._rows()
             others = [r for r in rows if r["status"] == "intent" and r["intent_id"] != intent["intent_id"]
                       and (r.get("bot_id"), r.get("question_id")) == (intent["bot_id"], intent["question_id"])]
+            initial = None
+            if intent.get("round") == "refresh":
+                initial, _, _ = self._refresh_initial(intent, rows)
             for other in others:
+                if initial is not None:
+                    if other["intent_id"] == initial["intent_id"]:
+                        continue
+                    # Even an abandoned refresh consumes the single refresh intent.
+                    if other.get("round") == "refresh":
+                        raise PrecheckError("Market Pulse refresh intent already exists")
                 history = [r for r in rows if r.get("intent_id") == other["intent_id"]]
                 if any(r["status"] == "abandoned" for r in history) \
                         and not any(r["status"] == "request_started" for r in history):
@@ -417,6 +458,67 @@ class Submitter:
                     and other["tournament_id"] == intent["tournament_id"] and completed
                 if not repeat:
                     raise PrecheckError("duplicate bot/question across venues or unresolved prior intent")
+
+    def _refresh_initial(self, intent, rows=None):
+        """Bind the one permitted update to an acknowledged initial forecast.
+
+        The previous campaign/window may differ. The authenticated bot, exact
+        post/child identity and the initial successful request must agree.
+        """
+        rows = self._rows() if rows is None else rows
+        previous = [r for r in rows if r["status"] == "intent"
+                    and r["intent_id"] == intent.get("initial_submission_id")]
+        if len(previous) != 1:
+            raise PrecheckError("refresh initial intent unavailable")
+        initial = previous[0]
+        if initial.get("aggregate_id") != intent.get("initial_aggregate_id") \
+                or initial.get("round") not in (None, "initial") or initial.get("mode") != "live" \
+                or initial.get("allow_resubmit") or initial["intent_id"] == intent["intent_id"] \
+                or any(initial.get(k) != intent.get(k) for k in ("bot_id", "tournament_id", "post_id", "question_id")) \
+                or intent.get("tournament_id") != MP.PROJECT_ID \
+                or any(initial.get("snapshot", {}).get(k) != intent.get("snapshot", {}).get(k)
+                       for k in ("group_id", "post_type")):
+            raise PrecheckError("refresh initial intent identity mismatch")
+        history = [r for r in rows if r.get("intent_id") == initial["intent_id"]]
+        receipts = [r for r in history if r["status"] == "forecast_ok" and r.get("operation") == "forecast"]
+        if len(receipts) != 1 or not self._receipt_matches("forecast", initial, receipts[0].get("response")) \
+                or receipts[0].get("remote_id") != receipts[0]["response"]["id"]:
+            raise PrecheckError("refresh initial forecast_ok unavailable")
+        starts = [r for r in history if r["status"] == "request_started" and r.get("operation") == "forecast"
+                  and r.get("request_id") == receipts[0].get("request_id")]
+        if len(starts) != 1:
+            raise PrecheckError("refresh initial request identity unavailable")
+        return initial, receipts[0], starts[0]
+
+    def _check_refresh_remote(self, post, predictions, intent):
+        """Require own history to contain only the acknowledged initial forecast.
+
+        A modern GET exposes tuple identities rather than database IDs. Match
+        the original request via the existing V15 serialized-receipt contract.
+        The baseline excludes that initial identity during refresh reconciliation.
+        """
+        initial, receipt, started = self._refresh_initial(intent)
+        question = post["question"]
+        if isinstance(question.get("my_forecasts"), dict):
+            from submit_transport import forecast_identity, serialized_forecast_receipt
+            latest = question["my_forecasts"]["latest"]
+            try:
+                identities = {forecast_identity(r) for r in predictions}
+                matched = serialized_forecast_receipt(question, latest or {}, initial,
+                    initial["forecast_payload"],
+                    parse_iso(started.get("request_started_at_precise", started["at"])))
+                prior = started.get("forecast_readback_baseline")
+                remote_id = receipt["remote_id"]
+                if len(identities) == 1 and matched and matched["id"] in identities \
+                        and isinstance(prior, list) and matched["id"] not in prior \
+                        and (type(remote_id) is int or matched["id"] == remote_id):
+                    return sorted(identities)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                pass
+        elif predictions and all(type(r.get("id")) is type(receipt["remote_id"])
+                                 and r["id"] == receipt["remote_id"] for r in predictions):
+            return
+        raise PrecheckError("platform initial forecast unavailable or additional forecast exists")
 
     def _precheck(self, intent):
         discovery = self._discovery() if self._needs_discovery(intent) else None
@@ -458,6 +560,9 @@ class Submitter:
             raise PermanentPrecheckError("outside local submission window")
         if not current.get("open_time") or self.now() < parse_iso(current["open_time"]):
             raise PrecheckError("outside local submission window")
+        if intent.get("round") == "refresh" and self.now() < parse_iso(current["scheduled_close_time"]) \
+                - timedelta(seconds=MP.SETTING_V2["refresh_before_close_s"]):
+            raise PrecheckError("outside Market Pulse pre-close refresh window")
         trial_ground = any(name in cfg["trial_ground_types"] and entry.get("id") == intent["tournament_id"]
                            for name, entry in cfg["tournaments"].items())
         if intent["mode"] == "trial" or trial_ground:
@@ -475,10 +580,16 @@ class Submitter:
         can_reconcile = getattr(self.transport, "can_reconcile_forecast", None)
         if callable(can_reconcile) and not can_reconcile(post):
             raise PrecheckError("forecast readback option mapping unavailable (V15)")
-        if existing_predictions(post) and not intent["allow_resubmit"]:
+        predictions = existing_predictions(post)
+        refresh_baseline = None
+        if intent.get("round") == "refresh":
+            refresh_baseline = self._check_refresh_remote(post, predictions, intent)
+        elif predictions and not intent["allow_resubmit"]:
             raise PrecheckError("platform already has a forecast for this bot/question")
         baseline = getattr(self.transport, "forecast_readback_baseline", None)
         self._checked_forecast_baseline = baseline(post) if callable(baseline) else None
+        if refresh_baseline is not None and self._checked_forecast_baseline != refresh_baseline:
+            raise PrecheckError("refresh forecast readback baseline unavailable")
         self._checked_discovery = discovery
         return current["content_hash"] != snap.get("content_hash")
 
@@ -613,7 +724,8 @@ class Submitter:
             except KeyError as exc:
                 raise PermanentPrecheckError("frozen submission local records missing") from exc
             if snap != intent["snapshot"] or payload != intent["forecast_payload"] \
-                    or comment["text_sha256"] != intent["comment_hash"] or comment["text"] != intent["comment_text"]:
+                    or comment["text_sha256"] != intent["comment_hash"] or comment["text"] != intent["comment_text"] \
+                    or MR.fields(aggregate) != MR.fields(intent):
                 raise PermanentPrecheckError("frozen submission differs from local records")
 
     def _resume(self, intent, *, reconcile_only=False):
@@ -692,7 +804,9 @@ class Submitter:
             except Exception as exc:
                 error_type = type(exc).__name__
             with transaction(self.root):
-                append_record(log, {"type": "submission_readback", "version": VERSION,
+                append_record(log, {"type": "submission_readback",
+                    "version": REFRESH_VERSION if intent.get("round") == "refresh" else VERSION,
+                    **MR.fields(intent),
                     "at": to_iso(self.now()), "intent_id": intent["intent_id"],
                     "question_id": intent["question_id"], "post_id": intent["post_id"],
                     "request_id": request_id, "operation": operation, "lookup_sha256": digest,
@@ -729,8 +843,14 @@ class Submitter:
                 for aggregate in aggregates.values():
                     if aggregate.get("stage") != "final" or any(i["aggregate_id"] == aggregate["record_id"] for i in intents):
                         continue
+                    if MR.is_refresh(aggregate) and any(r["status"] == "rejected_precheck"
+                            and r.get("aggregate_id") == aggregate["record_id"] and r.get("permanent") is True
+                            for r in rows):
+                        continue  # This one-shot offer cannot be rebuilt from another snapshot.
                     matches = [c for c in comments.values() if c.get("aggregate_id") == aggregate["record_id"]]
                     candidate = {"aggregate_id": aggregate["record_id"], "mode": load_submit_mode(self.config_dir)["mode"]}
+                    if aggregate.get("round") == "refresh":
+                        candidate.update({k: aggregate.get(k) for k in MR.REFRESH_FIELDS})
                     snap = snapshots.get(aggregate.get("question_snapshot_id"))
                     if snap is not None:
                         candidate.update({k: snap.get(k) for k in ("question_id", "post_id", "tournament_id", "options")})
@@ -745,7 +865,9 @@ class Submitter:
                             continue
                         self._precheck(candidate)
                     except Exception as exc:
-                        self._event(candidate, "rejected_precheck", reason=self._reason(exc))
+                        self._event(candidate, "rejected_precheck", reason=self._reason(exc),
+                                    **({"permanent": True} if MR.is_refresh(aggregate)
+                                       and isinstance(exc, PermanentPrecheckError) else {}))
                         continue
                     row = self._event(candidate, "intent")
                     intents.append(row)

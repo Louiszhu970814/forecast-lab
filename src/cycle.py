@@ -21,6 +21,7 @@ from pathlib import Path
 import continuous as Q
 import forecast as F
 import scheduler as S
+import mp_refresh as MPR
 from submit import BUSY_EXIT_CODE
 from flab.config import PLAYERS, load_players_enabled, load_submit_mode, load_run_config
 from flab.ids import new_id
@@ -72,20 +73,25 @@ def publish(root, scheduler, snapshots, queue):
                  and a["question_id"] not in committed]
         published, rejected = [], []
         for qid, snap in snapshots.items():
-            if qid in committed or snap["snapshot_id"] in queue.invalidated:
+            refresh = snap.get("round") == "refresh"
+            if (qid in committed and not refresh) or snap["snapshot_id"] in queue.invalidated:
+                continue
+            if refresh and MPR.state(read_complete(root / MPR.LOG), qid).get("type") != MPR.STARTED:
                 continue
             scoped = {**snap, "forecast_scope": "snapshot"} if scheduler.continuous else snap
             final = next((a for a in reversed(aggregates) if a["question_id"] == qid and
                           a.get("question_snapshot_id") == snap["snapshot_id"] and
+                          (a.get("round") == "refresh") == refresh and
                           a.get("completion_status") == "complete_local" and
                           not a.get("submission_eligible")), None)
             prior = next((a for a in reversed(offered) if a["question_id"] == qid and
-                          a.get("question_snapshot_id") == snap["snapshot_id"]), None)
+                          a.get("question_snapshot_id") == snap["snapshot_id"] and
+                          (a.get("round") == "refresh") == refresh), None)
             # D163: an uncommitted, already sealed agg_v1 binary final may exist when
             # the new config is installed (e.g. STOP_SUBMIT). Rebuild from precisely
             # its old adopted inputs, append a new final/offer, and never rewrite history
             # or launch another model attempt. Committed questions were skipped above.
-            if snap["question_type"] == "binary":
+            if snap["question_type"] == "binary" and not refresh:
                 if prior is not None and (prior.get("aggregation_version") != S.A.BINARY_VERSION
                                           or not S.A.has_binary_shadow(prior)):
                     rejected.append(prior["record_id"])
@@ -127,8 +133,13 @@ def publish(root, scheduler, snapshots, queue):
                         prior = None
                 if prior is not None:
                     scheduler._comment(scoped, prior, attempts, aggregates, events)
+                    if refresh:
+                        MPR.record(root, snap, MPR.FINISHED, scheduler.now(), reason="offer_published", aggregate_id=prior["record_id"])
                     continue
             if final is None or final.get("status") != "ready":
+                continue
+            if refresh and final.get("fallback") == "salvaged_inputs":
+                MPR.record(root, snap, MPR.FINISHED, scheduler.now(), reason="salvage_prohibited")
                 continue
             offer = {**final, "record_id": new_id("agg"), "source_aggregate_id": final["record_id"],
                      "submission_eligible": True, "cycle_version": VERSION,
@@ -137,11 +148,15 @@ def publish(root, scheduler, snapshots, queue):
                 comment = S.C.build(scoped, offer, [*attempts, *aggregates, offer], events, now=scheduler.now())
             except S.C.CommentError:
                 rejected.append(final["record_id"])
+                if refresh:
+                    MPR.record(root, snap, MPR.FINISHED, scheduler.now(), reason="comment_or_audit_rejected")
                 continue
             append_record(root / "aggregates.jsonl", offer)
             aggregates.append(offer)
             append_record(root / "comments.jsonl", comment)
             published.append(offer["record_id"])
+            if refresh:
+                MPR.record(root, snap, MPR.FINISHED, scheduler.now(), reason="offer_published", aggregate_id=offer["record_id"])
         return {"status": "ok", "aggregate_ids": published, "rejected_aggregate_ids": rejected,
                 "stale_aggregate_ids": stale}
 

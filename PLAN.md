@@ -1,11 +1,11 @@
 # Forecast Lab 計畫書
 
-> 版本：v1.117（D163 二元題三線中位數 `agg_v2` 與數值／離散題開放邊界提示詞 v2；D162 移除 Telegram 工作對話與週期監看工具，修正專案搬移後的 autoload 結案判定；D161 送出程式帳冊快取 `submit_v13`，修正送出步驟逾時；D160 機器人預測採 Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；D159 二元題整合規則離線回測事先登記；D158 GPT 預測升級為 GPT-6.2 Astra；D157 Gemini Carbon／agy Opus High 有界備援與定時恢復；D156 Gemini credits 准入與人類賽缺線補全；D155 GPT 每週嘗試上限提高至 200；D154 Claude 每週嘗試上限提高至 200；D153 Gemini AI credits 訂閱耗盡備援；v1.0 凍結後的修訂，見 §16；D152 第 1／2 層預測逾時皆放寬為 1800 秒：`run_config_v5`、`d152_forecast_timeouts_20261113` 設定接續；D151 Gemini 預測線升級為 Gemini 4 Carbon：第 1 層 `gemini-4-carbon-medium`、第 2 層 `gemini-4-carbon-high`、`run_config_v4`、`budget_handoff_v4`；D150 清理過時背景服務／中間退件／作廢提案與 PLAN 正文同步；D149 不停線、截止前必送與 live 窗口自動續期）
+> 版本：v1.118（D164 Market Pulse 截止前單次重算與專屬提示；D163 二元題三線中位數 `agg_v2` 與數值／離散題開放邊界提示詞 v2；D162 移除 Telegram 工作對話與週期監看工具，修正專案搬移後的 autoload 結案判定；D161 送出程式帳冊快取 `submit_v13`，修正送出步驟逾時；D160 機器人預測採 Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；D159 二元題整合規則離線回測事先登記；D158 GPT 預測升級為 GPT-6.2 Astra；D157 Gemini Carbon／agy Opus High 有界備援與定時恢復；D156 Gemini credits 准入與人類賽缺線補全；D155 GPT 每週嘗試上限提高至 200；D154 Claude 每週嘗試上限提高至 200；D153 Gemini AI credits 訂閱耗盡備援；v1.0 凍結後的修訂，見 §16；D152 第 1／2 層預測逾時皆放寬為 1800 秒：`run_config_v5`、`d152_forecast_timeouts_20261113` 設定接續；D151 Gemini 預測線升級為 Gemini 4 Carbon：第 1 層 `gemini-4-carbon-medium`、第 2 層 `gemini-4-carbon-high`、`run_config_v4`、`budget_handoff_v4`；D150 清理過時背景服務／中間退件／作廢提案與 PLAN 正文同步；D149 不停線、截止前必送與 live 窗口自動續期）
 > 初稿：Claude
-> 本回合整合者：Claude（依 Louis 的 D163 決定；GPT（Codex）實作、Claude 審查）；D162 由 Claude 整合；D161 由 Claude 整合；歷史交接見 `docs/tasks/HANDOFF.md`。
+> 本回合整合者：Claude（依 Louis 的 D164 決定；GPT（Codex）實作、Claude 審查）；D162 由 Claude 整合；D161 由 Claude 整合；歷史交接見 `docs/tasks/HANDOFF.md`。
 > 審查者：Gemini（agy）、GPT（Codex）、Louis、女友
-> 最後更新：2026-12-08（台北；操作時間以 UTC 記錄）
-> 狀態：D163 已獲 Louis 核准，候選設定為二元整合 `agg_v2` 與數值／離散題提示詞 v2，待主持人審查後持鎖套用；保留舊紀錄、不改升級判斷與額度政策。D160 候選設定為 run_config_v8：Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；格式修復沿用該次模型與強度。主持人須完成兩線兩層的實機驗收後持鎖套用，套用紀錄以本案 operations manifest 為準。D157 有界 Opus 備援已到原定恢復時間。D156 以 `quota_policy_v9`／`budget_handoff_v8` 區分 credits 觀測時效與訂閱重置時間；人類研究可手動補上尚未准入／呼叫的缺線（`advisory_v3`），Gemini 英文留言可使用既有 credits 並單獨計入共用用量（`advisory_editing_v1`）。實際套用與研究結果見 `docs/tasks/D156-ADVISORY-CREDITS.md`。D155 已將 GPT 每週嘗試上限提高為 200（三線各 200），`quota_policy_v8`／`budget_handoff_v7` 保留已用次數及正常週界；現行窗口以 `config/cycle_campaign.json` 為準。D153 已開放 Gemini 訂閱耗盡後的 AI credits 備援（`quota_policy_v6`），當時接續窗口 `d153_ai_credits_20261117` 保留 `2026-11-10T04:00Z` 計數起點與 `2026-11-17T04:00Z` 自動續期邊界。正式參賽已獲核准（`submit_mode = "live"`，機器人帳號 `311763`）。已啟用白名單場地為 FutureEval 2026 秋季主賽（`33121`，D137）、MiniBench 系列（D117／D118）與 Market Pulse 26Q4（`33131`，D139），支援是非、多選、數值與離散四種題型（M5，D122／D123），並提供 Metaculus Cup 2026 秋季人類賽手動輔助入口（`33108`，D132／D139／D142）。排程僅保留 `org.forecast-lab.cycle`（60 秒 heartbeat ＋ 30 分鐘新題搜尋 `discovery_v1`）；依 D149 已拔除永久停線規則（`PERSISTENT_STOPS = False`：前檢只剩手設開關擋線、只認限時等待、超過 15 分鐘不等缺線），新增截止前必送保底 `deadline_fallback_v1`（至少一個模型有完整非洩漏預測答案即送出）與 7 天 `live` 窗口到期自動續期 `live_window_renewal_v1`；D150 已退役無效的 `line-recovery` 背景服務與 `auto_reaccept` 週期尾端呼叫；D151 已將 Gemini 預測線升級為 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（`run_config_v4`），並以 `budget_handoff_v4` 接續當時窗口為 `d151_gemini_carbon_20261112`（保留 `2026-11-10T04:00:00Z` 計數起點至 `2026-11-17T04:00:00Z` 到期自動續期）。完整演進沿革見 §15「決策紀錄」、§16「變更紀錄」與 `docs/tasks/HANDOFF.md`（v1.0 於 2026-10-31 經 Louis 核准凍結，D54）。
+> 最後更新：2026-12-09（台北；操作時間以 UTC 記錄）
+> 狀態：D164 `market_pulse_v2`／`continuous_v12`／`budget_handoff_v9` 與 `market_pulse_prompt_v1` 已事先登記，主持人審查並經 live 資料複本 dry-run 後，於 2026-12-09T01:11:42Z 持鎖套用（現行窗口 `d164_market_pulse_20261209T011142Z`，根計數起點 2026-12-08 04:00Z、週界 12-15 04:00Z 不變；紀錄見 `data/operations/d164-market-pulse-refresh-20261209/`）。D163 已獲 Louis 核准並上線；整合與數值提示詞不變，保留舊紀錄、不改升級判斷與額度政策。D160 候選設定為 run_config_v8：Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；格式修復沿用該次模型與強度。主持人須完成兩線兩層的實機驗收後持鎖套用，套用紀錄以本案 operations manifest 為準。D157 有界 Opus 備援已到原定恢復時間。D156 以 `quota_policy_v9`／`budget_handoff_v8` 區分 credits 觀測時效與訂閱重置時間；人類研究可手動補上尚未准入／呼叫的缺線（`advisory_v3`），Gemini 英文留言可使用既有 credits 並單獨計入共用用量（`advisory_editing_v1`）。實際套用與研究結果見 `docs/tasks/D156-ADVISORY-CREDITS.md`。D155 已將 GPT 每週嘗試上限提高為 200（三線各 200），`quota_policy_v8`／`budget_handoff_v7` 保留已用次數及正常週界；現行窗口以 `config/cycle_campaign.json` 為準。D153 已開放 Gemini 訂閱耗盡後的 AI credits 備援（`quota_policy_v6`），當時接續窗口 `d153_ai_credits_20261117` 保留 `2026-11-10T04:00Z` 計數起點與 `2026-11-17T04:00Z` 自動續期邊界。正式參賽已獲核准（`submit_mode = "live"`，機器人帳號 `311763`）。已啟用白名單場地為 FutureEval 2026 秋季主賽（`33121`，D137）、MiniBench 系列（D117／D118）與 Market Pulse 26Q4（`33131`，D139），支援是非、多選、數值與離散四種題型（M5，D122／D123），並提供 Metaculus Cup 2026 秋季人類賽手動輔助入口（`33108`，D132／D139／D142）。排程僅保留 `org.forecast-lab.cycle`（60 秒 heartbeat ＋ 30 分鐘新題搜尋 `discovery_v1`）；依 D149 已拔除永久停線規則（`PERSISTENT_STOPS = False`：前檢只剩手設開關擋線、只認限時等待、超過 15 分鐘不等缺線），新增截止前必送保底 `deadline_fallback_v1`（至少一個模型有完整非洩漏預測答案即送出）與 7 天 `live` 窗口到期自動續期 `live_window_renewal_v1`；D150 已退役無效的 `line-recovery` 背景服務與 `auto_reaccept` 週期尾端呼叫；D151 已將 Gemini 預測線升級為 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（`run_config_v4`），並以 `budget_handoff_v4` 接續當時窗口為 `d151_gemini_carbon_20261112`（保留 `2026-11-10T04:00:00Z` 計數起點至 `2026-11-17T04:00:00Z` 到期自動續期）。完整演進沿革見 §15「決策紀錄」、§16「變更紀錄」與 `docs/tasks/HANDOFF.md`（v1.0 於 2026-10-31 經 Louis 核准凍結，D54）。
 
 ---
 
@@ -78,7 +78,7 @@
 |---|---|---|
 | 1 | FutureEval 主賽 | 每季一輪（9 月、1 月、5 月開始），每季約 300～400 題，題型包括是非、多選、數值與離散，獎金池 5 萬美元。2026 秋季賽（project ID `33121`、`fall-futureeval-2026`）自 2026-09-28 起開題，持續到 2027-01-01 前幾週；剩約 50 題以上時加入，仍有機會進入獎金區。主要目標（D137 已正式參賽）。 |
 | 2 | MiniBench | 每兩週一輪，每輪約 60 題、獎金 1 千美元，題目由 LLM 自動產生，多數在前幾天開出；獎金與主賽同時發放。正式參賽的第一站，也比主賽更快得到實戰回饋（D117／D118 已正式參賽）。 |
-| 3 | Market Pulse 26Q4 | project ID `33131`（`market-pulse-26q4`），含題組與子題映射（`question_mapping_v1`）。依 `market_pulse_v1` 有限策略，在主賽與 MiniBench 兩層皆優先且保留預期新題容量後，對每子題作答最多一次（D139 已正式參賽）。 |
+| 3 | Market Pulse 26Q4 | project ID `33131`（`market-pulse-26q4`），含題組與子題映射（`question_mapping_v1`）。D139 已正式參賽。D164 `market_pulse_v2`：初答仍在主賽與 MiniBench 兩層皆優先且保留預期新題容量後作答；已有成功初答且仍開放的子題，截止前 6 小時內得以剩餘容量獨立重算一次，失敗保留初答。 |
 | 4 | 人類賽輔助（§8） | 只使用機器人賽用剩的額度（目前支援 Metaculus Cup `33108`，由本人手動觸發與提交，D132／D139／D142）。 |
 
 - 主賽與 MiniBench 的題目都在隨機時段開出，每題開放 3 小時；同時開放的題目通常不超過 5 題，偶爾約 10 題（§3.5、§9）。
@@ -106,7 +106,7 @@
   - 來不及重跑時（D53）：
     - 題型、選項或截止時間改變：不送出（§3.6 的送出契約）。
     - 只有文字修訂：送出舊快照的結果，答案仍綁定舊快照並標記修訂，不改掛到新快照。
-  - 已送出的題目若再變更，只記錄，不重新送出（§3.6 每題只送一次）。
+  - 已送出的題目若再變更，只記錄，不重新送出（§3.6）；D164 僅 Market Pulse 已成功初答子題在獨立重算尚未開始前，依最新截止及快照重新計算准入時點。重算開始後若快照修訂，不再重開另一輪。
 - 試驗排除索引使用不限制 `forecast_type` 的獨立中繼資料查詢，涵蓋 single、group、conditional 的全部子題 ID 與標題 hash；只略過可辨識且沒有題目的 notebook。缺欄位、未知結構或無法解析時間時拒絕作答，不因一般預測管線不支援某題型就漏掉排除項（D85）。
 - 本版不抓取、也不提供社群預測（D50）。
 - API 只提供本帳號預測過的題目的結算值，所以本地計分只涵蓋實際送出過的題目（§4.1）。
@@ -173,7 +173,7 @@
    - 各線輸出自己的最終預測，可以維持原本的答案。
 7. **最終整合**：有第 2 層有效答案的線用第 2 層的答案，其他線用第 1 層的答案，再依 §4.2 整合；同一題已有可用答案時，等待超過 15 分鐘（`STRAGGLER_HOLD_S`）、趕不上決策截止或前檢被擋的線不再拖住整合，最終整合記 `lines_not_waited_for`（D149）。
 8. **留言**：由程式從實際使用的結構化輸出組成推理說明（§5.6），不另外呼叫模型。
-9. **送出**（§3.6）：白名單比賽的每一題只送出一次（D44）。
+9. **送出**（§3.6）：白名單比賽的每一題只送出一次（D44；D164 Market Pulse 截止前更新一次例外，見 §3.6）。
    - 沒有升級的題目：第 1 層整合完成後送出。
    - 有升級的題目：最晚在決策截止點（§3.5）送出。第 2 層的最終整合已經完成就送最終結果，否則送第 1 層的整合結果。
 10. 每一次嘗試、整合、留言與送出，都追加寫入紀錄（§5）。
@@ -188,6 +188,7 @@
   - 預估時間 = 同一條線、同一層近期耗時的第 90 百分位數 + 驗證與稽核所需的時間。
   - 還沒有資料時，以單次執行上限計算（§7.5）。
 - **截止前必送保底**（`deadline_fallback_v1`，D149）：在決策截止點若尚無一般可採用答案，但至少一個模型產出格式有效且具完整說明（`reasoning_summary`，第 2 層另含 `change_reason`）、僅因非 `leak_confirmed` 的稽核標記（如 `model_mismatch`、`tool_scope_violation`）被排除的預測答案，改以 `salvaged_inputs` 依 §4.2 的題型整合規則（是非題 `agg_v2`，D163）整合並標明 Deadline fallback 送出；只有完全沒有任何模型產出完整非洩漏預測答案時，才維持 `no_valid_inputs` 記為漏答並保留原因（例如 `quota_exhausted`、`timeout`、`unsupported_type`），不送中性先驗（§7.5）。
+- **D164 截止前重算例外**：只使用該輪一般可採用的乾淨輸入，不使用 `salvaged_inputs`；第 2 層沿用門檻且須在決策截止前估計可完成。無乾淨答案、逾時或額度不足時記錄原因，不用保底另送，保留已送出的初答。
 - v0.3 的「t0 後 6 小時」作答窗口（D14）不再適用，因為已經不跟 t0 的社群預測比較（D40）。
 
 ### 3.6 送出規則（D33、D44～D46）
@@ -212,7 +213,7 @@
   - **D137 接續契約（初期窗口沿革）**：continuous_v10／budget_handoff_v2 最多兩條來源連結（當時 D105→D118→D137）；每個來源hash、原登記與根accounting_start保持，主賽與MiniBench共用同一額度，Claude／Gemini／GPT上限仍130／200／130。任務與安全復原契約見 `docs/tasks/D137-MAIN-LAUNCH.md`（單次截止不續期規定已由上方 D149 `live_window_renewal_v1` 取代）。
 - **MiniBench 不另設固定的試驗天數**（D77）：§10 M3 的必要驗收全部通過，而且 Louis 在 §15 記錄核准後，就可以進入 MiniBench。第一輪即是正式參賽，同時作為觀察期（§10 M4）；仍然每題只送一次，不得人為介入。
   - MiniBench 每輪換一個 project ID。白名單以系列（slug `minibench`）核准，每一輪的數字 ID 由執行時的官方 API 發現並記錄，送出前逐題核對。M3-W9 已實作系列白名單；可送出集合要求 `is_ongoing = true`，且 API 若提供 `start_date`，必須已到開始時間。API 提前標為 ongoing 的未來輪次仍列入試驗排除索引，但不列入可送出集合（D83）。此離線實作不代表真實 V15 或正式參賽核准完成。
-- **每題只送一次**（D44）：白名單比賽的每一題，只送出一次預測與一則留言（§3.4 第 9 點）。試驗場地允許重送，但流程和正式參賽相同，以便驗證。
+- **每題只送一次**（D44）：白名單比賽的每一題，只送出一次預測與一則留言（§3.4 第 9 點）。試驗場地允許重送，但流程和正式參賽相同，以便驗證。D164 僅 project 33131 的已成功初答子題得另建一筆更新 intent；第二次更新由 precheck 拒絕，重啟不重複送出。
 - **送出契約**（D46）：
   - 送出目標只取自抓題資料建立的對應：`tournament_id`、post ID、question ID、選項識別與快照 ID。不得取自模型輸出的文字或網址。
   - 送出前，主程式重新查詢平台並確認以下各項，任一不符就不送出並記錄：
@@ -244,7 +245,7 @@
 
 **D139 新題搜尋與 Market Pulse 有限准入**：Louis 明確授權依序完成 30 分鐘新題發現、人類賽通用入口、Market Pulse，驗證／雙審通過後直接啟用。`discovery_v1` 全量發現 1800 秒，60 秒本地 heartbeat 及已知題刷新／截止／送出分離；觀測短於一小時窗口或首次發現剩餘決策時間不足既有 3240 秒研究界線，縮至 300 秒且不自動回升。既有 worker 准入／handoff／清理上限不隨搜尋間隔放大。失敗不前移成功時鐘，upcoming 到開放可提早發現；睡眠／鎖／網路仍可能延遲，不宣稱完整覆蓋率。
 
-Market Pulse project33131 以 bot311763 加入；`market_pulse_v1` 在本窗口採首次剩餘容量作答、每子題最多一筆預測、更新0次、私人留言含子題ID。主賽與 MiniBench 兩層皆優先，Market Pulse 保留預期新題兩層＋修復及目前高優先題容量。`question_mapping_v1` 在抓題、precheck、讀回、結算及關題稽核使用同一父post／group／child映射，合併共用與子題條件，子題尺度與時程獨立；conditional仍不支援。`continuous_v11`／`budget_handoff_v3` 當時從原D137接續至第三段，保留原根用量與 130／200／130 上限（初期 UTC 2026-11-10 04:00 單次截止已由 D149 `live_window_renewal_v1` 每 7 天自動續期取代）。這是事先固定的有限策略，並非把FutureEval單次規則誤當本季要求；核對與部署見 `docs/tasks/D139-EXPANSION.md`。
+Market Pulse project33131 以 bot311763 加入（D139 沿革）；`market_pulse_v1` 在當時窗口採首次剩餘容量作答、每子題最多一筆預測、更新0次、私人留言含子題ID；D164 候選重算例外見本節及 §3.1。主賽與 MiniBench 兩層皆優先，Market Pulse 保留預期新題兩層＋修復及目前高優先題容量。`question_mapping_v1` 在抓題、precheck、讀回、結算及關題稽核使用同一父post／group／child映射，合併共用與子題條件，子題尺度與時程獨立；conditional仍不支援。`continuous_v11`／`budget_handoff_v3` 當時從原D137接續至第三段，保留原根用量與 130／200／130 上限（初期 UTC 2026-11-10 04:00 單次截止已由 D149 `live_window_renewal_v1` 每 7 天自動續期取代）。這是事先固定的有限策略，並非把FutureEval單次規則誤當本季要求；核對與部署見 `docs/tasks/D139-EXPANSION.md`。
 
 ### 3.7 比賽規則核對
 
@@ -324,6 +325,11 @@ FutureEval 主賽與 MiniBench 的核對已依 Louis 提供的資源頁與正式
 - **D163 事先登記**（2026-12-08，套用前；詳見 `docs/tasks/D163-AGG-MEDIAN-NUMERIC-BOUNDS.md`）：
   - A1 主要指標：新設定下已結算二元題的成對差（實際送出 `agg_v2` − 同一筆整合影子 `agg_v1`）的 log score 與 spot peer 代理值（100 倍 log score 差，非官方分數），分別按題與事件群同步 bootstrap。少於 30 題僅描述；30～100 題附區間作初步觀察；滿 100 題才做採用判斷。回退觸發：滿 30 題後，若成對差的事件群 bootstrap 95% 區間整段小於 0，主持人向 Louis 提出回退。
   - B 主要指標：`forecast_numeric_v2` 段與 `forecast_numeric_v1` 段的數值／離散題 log score、CRPS（離散題依 §4.1 使用對應的 RPS），另評估結果落在開放邊界外時 CDF 尾端機率捕捉情形。不同版本、題型的分段不合併，少於 30 題只描述。混合版本與來源不明另列，不推定歸段；不修改歷史資料。
+
+- **D164 事先登記**（2026-12-08，套用前；詳見 `docs/tasks/D164-MARKET-PULSE-REFRESH.md` §8）：
+  - 主要指標：同題重算輪整合 − 初答整合的 local log score（離散題依 §4.1 的對應 RPS 換算口徑）。以重算 submission／aggregate 的初答連結配對，只在已明確結算且兩輪均使用同版 Market Pulse 專屬提示、來源可追溯時列入主要成對差；歷史初答未具專屬提示、混版或來源不明另列描述，不當成純時機效果。
+  - 輔助指標：官方 `spot_peer_score`、`spot_peer − peer_score/coverage`；與 Wave 1～3 對照僅描述，因市場狀態與提示詞同時有差異。
+  - 營運指標：有成功初答且開放的候選子題為分母，列重算開始率、送出成功率、跳過／失敗原因分布及重算完成距最新截止的時間；無法評分或未送出列缺漏，不補 0。本季最後一波最多 9 題；僅描述、不做採用判斷，下一季是否沿用由 Louis 決定。
 
 - **健檢修正（D135）**：post_close_audit_v2／health_diagnostics_v1 按題型及單位描述分歧、綁定排程週期呈現缺線證據，未要求第二層不算缺線；保留失敗及未知。audit_v2 只把已辨識 CLI 禁止設定及結構化搜尋排除詞的精確 host 命中分類為非暴露，其他回應／來源／開啟／未知及歷史繼承旗標不放寬、不刪除。來源與基準率文字不自動當作已驗證；四份研究提示詞候選 v1 存 docs/experiments/d135-research-prompts，未啟用，下一個獨立窗口另登記驗證。固定正式提示詞／模型／門檻／cap／窗口保持；未重跑或回填十道舊題。實際雙審、測試及套用證據見 docs/tasks/D135-QUALITY-REPAIR.md。
 - **已關閉題目練習（D133，已部署與雙審通過；新題權限受限）**：先依 D126 三道閘門檢查已有閉題輸出，再以小批獨立本地練習加速工程／研究品質回饋。`closed` 不等於結果未知；關閉後作答、原截止時正式預測及事後已知結果診斷分組，保存實際資訊時點與暴露紀錄，不能直接公平比較官方榜單或補算賽事分數。先登記題集／上限／比較方式並保留未用於調整的驗證題；沿用本節結論紀律與 D126 工程缺陷／統計調參分界。共用原預算及安全限制、正式題優先，不改窗口、不提交、不啟用主賽或取消 M6 前置條件。接手契約、資料權限、首批保守預設及驗收見 `docs/tasks/D133-CLOSED-PRACTICE.md`。本次實作沿用已授權最多 3 題／9 次初始准入：零可用題只留盤點、不消耗唯一批次；多個截止時間群時保留最新群，同一群僅作診斷且另登記未使用的未來時間／事件群後才能驗證，不據此調參。所有結果暫列診斷，沒有乾淨前瞻評估資格。共用帳冊損毀及未知練習阻擋正式准入並明示恢復入口；既有兩次／七天暴露門檻不另加嚴。練習自取得六鎖起最多 12 分鐘准入／CLI 時鐘、最後 60 秒不新准入，正式題至少預看 20 分鐘；有界清理不宣稱硬即時取消，實際持鎖時間留紀錄。
@@ -676,6 +682,7 @@ token 欄位的對應（D29）：
 
 ### 6.3 版本控管
 
+- D164 僅 project 33131 的第 1 層（初答與重算）及第 2 層追加英文 `market_pulse_prompt_v1`；包含衡量期、最新水位／數據與波動、已實現部分、剩餘交易日與極值偏態、發布延遲及既有公開網頁界線。版本以基礎提示詞加專屬段落辨識；格式修復與其餘場地提示詞逐位元組不變。重算第 1 層不帶入初答或既有嘗試，第 2 層只見重算輪的匿名首層摘要。
 - 任何修改都要升版（例如 `forecast_v2` → `forecast_v3`），舊紀錄保留原本的版本號；同一段分析只比較同一個版本的紀錄。
 - 三條線收到相同的版本化使用者 prompt。各 CLI 另有自己的系統提示、設定與工具，這些差異無法消除，改為逐項記錄（§7.2）。
 
@@ -1003,8 +1010,9 @@ token 欄位的對應（D29）：
   - 同一優先級內，截止時間最早的先做；已有可用答案時，等待超過 15 分鐘或趕不上決策截止的慢線不再拖住最終整合（D149）。
   - 並行度：三條線平行，每條線同時只執行 1 個工作（寫在 `config/quota_policy.json`；§10 M3 的模擬也採用這個設定，D53）。
   - D109：`queue_refresh_v2` 合併同時等待刷新鎖的請求；只有等待期間已完成較新刷新、且結果年齡介於 0～30 秒（不含 30）時共用結果。稍後獨立呼叫的強制刷新仍重新查詢；任何刷新失敗立即使舊快取失效（評估見 `docs/tasks/LAUNCHD-INTERVAL-D108.md`）。
-- **優先序**（先廣後深，D32、D139）：主賽第 1 層 > MiniBench 第 1 層 > 主賽第 2 層 > MiniBench 第 2 層 > Market Pulse（在保留預期高優先新題兩層＋修復容量後，每子題最多一次）> 人類賽輔助（Cup 手動研究）。
+- **優先序**（先廣後深，D32、D139、D164）：主賽第 1 層 > MiniBench 第 1 層 > 主賽第 2 層 > MiniBench 第 2 層 > Market Pulse 初答第 1／2 層 > Market Pulse 截止前重算第 1／2 層（D164，兩者均保留預期高優先新題兩層＋修復及現有高優先題容量；每子題最多重算一次）> 人類賽輔助（Cup 手動研究）。
   - 例外：MiniBench 題目即將截止、而主賽題目還有充足時間時，先處理 MiniBench，並記錄例外原因。
+  - D164 不修改人類賽手動輔助的既有前檢及額度准入；已成功初答但尚未開始重算的題目，不另外新增手動輔助阻擋條件。
   - 因為預算而跳過的題目記為 `budget_skipped`。
   - MiniBench 的題目集中在每輪的前幾天開出，當時的額度壓力最大。
   - 依 D89，額度不必刻意用完，保留 Louis 開發其他專案的需求；既有數值上限只是防失控最高上限，並非消耗目標。
@@ -1047,7 +1055,7 @@ token 欄位的對應（D29）：
 
 | 風險 | 影響 | 對策 |
 |---|---|---|
-| 違反比賽規則：人為介入（包括先看開放中題目的輸出再修改機器人）、同一題送出多次、留言不符實情 | 失去領獎資格，或被移出比賽 | 試驗期不碰比賽題目、報告只呈現已關閉題目（§3.6、§4.5）；每題只送一次（§3.4）；留言由實際輸出組成（§5.6）；比賽規則核對（§3.7） |
+| 違反比賽規則：人為介入（包括先看開放中題目的輸出再修改機器人）、同一題送出多次、留言不符實情 | 失去領獎資格，或被移出比賽 | 試驗期不碰比賽題目、報告只呈現已關閉題目（§3.6、§4.5）；一般每題只送一次，僅 D164 核准的 Market Pulse 子題可更新一次（§3.4、§3.6）；留言由實際輸出組成（§5.6）；比賽規則核對（§3.7） |
 | 違反 Metaculus 使用條款（爬取頁面、儲存或散布大量內容） | 帳號被終止 | 模型封鎖 `metaculus.com`，只透過 API 取得題目（§3.3）；`data/` 與 `reports/` 不推到公開 repo（§5.1） |
 | 違反模型服務條款：以個人訂閱方案執行比賽用的自動化程式，且 GPT 線以女友的帳號為 Louis 的機器人作答 | 帳號受限或停權 | Louis 決定本版接受此風險（D35）；只用官方 CLI 的無互動模式；各線可以隨時停用，缺線時照常運作；V16 讀過條款後記錄 |
 | 送出錯誤：post ID 與 question ID 混用、送錯題或錯帳號、送到錯的比賽 | 失分，或留言與預測不在同一題 | 送出契約與送出前重查平台（§3.6）；M3 的錯誤案例測試 |
@@ -1320,9 +1328,11 @@ v0.4 新增：
 | D161 | 2026-12-08（台北） | Louis 詢問近況時，主持人回報自 UTC 12-04 起 cycle 送出步驟常撞上 300 秒上限（12-05～12-07 每日約 100～155 次），aggregate 到確認送出由約 4 分鐘拉長為 15～69 分鐘；Louis 指示「那妳直接修掉吧」。 | `submit_v13`：送出程式在同一輪內，依檔案狀態（裝置、inode、大小、mtime）快取 append-only 帳冊的解析結果，並依 intent 建立歷史索引；先取檔案狀態再讀檔，因此其他程序在中途追加時，最多只會多重讀一次，不會讀到過期資料。送出、重送、對帳、讀回與前檢的規則全部不變，`SUBMIT_TIMEOUT_S`、cycle 時限與預測行為也不變。原因是每輪約重讀 `submissions.jsonl`（5.7 MB）2,900 次。以真實帳冊副本搭配離線假連線比對，新舊版輸出除新產生的 intent ID 外完全相同，耗時由 103.7 秒降為 2.1 秒。完整離線測試 3942 passed，另新增 5 項快取回歸測試。依 Louis 直接指示，由 Claude 實作並持 `submit.lock` 原子套用，未經另一模型獨立審查。47077 的 `unknown` 對帳與已關閉題目的處理不在本次範圍。 |
 | D162 | 2026-12-08（台北） | 專案根目錄由 `/Users/ucchengg/forecast-lab` 搬到 `/Users/ucchengg/projects/forecast-lab` 後，Louis 詢問運作狀況，並表示 TG 沒有用處、要求完全拔除。主持人回報：TG 常駐程式持續佔用約 100% CPU；每輪前檢因帳冊存有舊絕對路徑而出現 `autoload_unclosed` 警告，前檢因此提早結束。Louis 選擇：不保留本機 `project_control.py status`；修正舊路徑並請 Gemini 盤點；刪除 `.env` 的 TG 設定；D153～D162 一起提交。 | 移除 Telegram 工作對話、本機進度查詢與發布、決策板、手機開發續作、`cycle_monitor` 與 `ops_report`，排程只保留 `org.forecast-lab.cycle`。UTC 2026-12-08 約 13:05，主持人以 `telegram_bot.py uninstall` 停止並移除 LaunchAgent，並從 `.env` 刪除三行 TELEGRAM 設定；`data/team_chat/`、`data/telegram_events.jsonl` 保留為歷史。`autoload.unclosed` 改為核對 manifest 絕對路徑的末四段，只讀取現址紀錄。Gemini（`gemini-4-neon-high`，finish-only）唯讀盤點舊路徑：會影響現行運作的只有此處；其餘 7 處恢復流程只在搬移時有未完成作業才會受影響，搬移當下為 0 筆，本次不修改。之後搬移專案前，須先確認沒有未完成的作業。預測行為不變。GPT 實作、Claude 審查。 |
 | D163 | 2026-12-08（台北） | Louis 指示「A1 BC 都做」。D159 回測及 11/30 成績檢討支持直接採二元三線中位數，且數值題開放邊界解讀不一致。回測分段樣本皆未滿 30，只為描述性證據。 | `agg_v2` 採 R2（三線中位數、缺線沿 `agg_v1`，截斷 [0.02, 0.98]），所有新二元整合保存舊規則影子值作前瞻成對評估，升級判斷、多選與數值／離散整合不變。數值／離散三份提示詞升為 v2，明確說明開放邊界與保留尾端。§4.3 事先登記 A1、B 指標、結論紀律及回退觸發。GPT 離線實作，Claude 審查、持鎖套用；不改額度、窗口與正式送出授權。規格與事先登記見 `docs/tasks/D163-AGG-MEDIAN-NUMERIC-BOUNDS.md`。 |
+| D164 | 2026-12-08（UTC） | Louis 選擇「重算＋專屬提示」，重算第 2 層沿用現行觸發條件；已結算 21 題、事件群約 4～8 個，雙週題初答距截止時間長且 spot 與覆蓋率換算分數差集中，僅描述性證據。 | `market_pulse_v2`：初答照舊，已成功初答且仍開放時在最新截止前 6 小時內最多重算一次，三線新研究、輪次隔離，無乾淨答案保留初答；新 intent 與私人留言標示更新。專屬提示僅 project 33131；`continuous_v12`／`budget_handoff_v9` 保留計數起點、上限、窗口邊界及自動續期。依 §4.3 事先登記，主持人須在 2026-12-14 16:00Z 前完成審查與持鎖套用，不預覽開放題輸出。詳見 `docs/tasks/D164-MARKET-PULSE-REFRESH.md`。 |
 
 ## 16. 變更紀錄
 
+- **v1.118**（2026-12-08，D164）：新增 `market_pulse_v2` 與 `market_pulse_prompt_v1`，只針對 project 33131，初答後依最新截止前 6 小時與既有決策截止／額度准入重算最多一次。重算輪 append-only 啟動及結果紀錄、attempt／aggregate／submission 初答來源連結；不使用 D149 salvage，失敗保留初答。第 2 層觸發與整合規則（D163）不改，非 Market Pulse 行為不改。政策 `continuous_v12`／`budget_handoff_v9` 以同根計數接續。實作階段僅以合成資料驗證；主持人補強接續工具（非 Market Pulse、題目已關閉的 `unknown` intent 只列出不阻擋），以 live 資料複本 dry-run 後於 2026-12-09T01:11:42Z 持鎖套用。
 - **v1.117**（2026-12-08）：D163，二元整合 `agg_v2`、`shadow_aggregates.agg_v1`，完整三線時採中位數、缺線沿 v1；升級決策保持原計算。新增 `forecast_numeric_v2`、`reconcile_numeric_v2`、`repair_numeric_v2`，僅澄清開放與閉邊界。§4.2／§4.3 更新規則與事先登記；`agg_numeric_v1`、隔離驗收指紋及額度政策不變。實作報告與持鎖套用紀錄見 `data/operations/d163-agg-median-20261208/`（`D163_REPORT.md`、`manifest.json`）。Claude 審查補強：`escalate.py` 讀取影子值時，舊版紀錄回退為其 `probability`（即 agg_v1 值）。
 - **v1.116**（2026-12-08）：D162 移除 `telegram_bot`、`project_control`、`cycle_monitor`、`flab.team_chat`、`flab.team_runner`、`flab.dev_runner`、`flab.dev_tasks`、`flab.ops_report` 與 Telegram LaunchAgent。`autoload.unclosed` 改比對 manifest 絕對路徑的末四段，僅讀取現址紀錄，修正搬移後已結案 run 的誤判。預測行為不變。完整離線測試 3808 passed、2 skipped（沙盒限制本機 IPv4／IPv6 socket 綁定）。規格見 `docs/tasks/D162-TG-REMOVAL.md`，Gemini 舊路徑盤點報告在 `data/operations/d162-tg-removal-20261208/`。
 - **v1.115**（2026-12-08）：D161，`submit_v13` 在同一輪內依檔案狀態快取送出帳冊與讀回帳冊，並依 intent 建立歷史索引，修正每輪重讀約 2,900 次帳冊造成的送出步驟逾時。送出規則、時限與預測行為不變；新增 `tests/test_d161_submit_cache.py`。套用紀錄與舊版備份在 `data/operations/d161-submit-cache-20261208/`。

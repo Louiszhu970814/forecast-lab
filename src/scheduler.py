@@ -27,6 +27,8 @@ import escalate as E
 import forecast as F
 import agy_routing as AR
 import numeric as N
+import market_policy as MP
+import mp_refresh as MPR
 import reconcile as R
 from flab.config import PLAYERS, load_players_enabled, load_quota_policy, load_run_config, load_submit_mode
 from flab.ids import hash_obj, new_id
@@ -123,7 +125,8 @@ class Job:
 
 def order_jobs(jobs: list[Job], *, now: datetime, urgent_slack_s: int) -> list[Job]:
     def key(job):
-        rank = 4 + job.tier if job.priority == "market_pulse" else (job.tier - 1) * 2 + (job.priority == "minibench")
+        rank = (6 + job.tier if job.snapshot.get("round") == "refresh" else
+                4 + job.tier if job.priority == "market_pulse" else (job.tier - 1) * 2 + (job.priority == "minibench"))
         return rank, job.deadline, job.question_id, job.player
     ordered = sorted(jobs, key=key)
     main = [j for j in jobs if j.tier == 1 and j.priority == "main"]
@@ -167,6 +170,7 @@ class Scheduler:
         self.budget = B.Budget(root, campaign, self.policy, self.run_id, now, acceptance_log)
         self.jobs_log = root / "scheduler_jobs.jsonl"
         self._wait_snapshot_checked = False
+        self._refresh_active = set()
 
     def _recover(self, player):
         ctx = F.Context(player=player, adapter=None, cfg=self.cfg, run_id=self.run_id,
@@ -278,8 +282,8 @@ class Scheduler:
     def _terminal(self, qid, player, tier, attempts, rows):
         if self.continuous:
             sid = self.snapshot_ids.get(qid)
-            attempts = [r for r in attempts if r.get("question_snapshot_id") == sid]
-            rows = [r for r in rows if r.get("question_snapshot_id") == sid]
+            attempts = [r for r in attempts if r.get("question_snapshot_id") == sid and r.get("round") != "refresh"]
+            rows = [r for r in rows if r.get("question_snapshot_id") == sid and r.get("round") != "refresh"]
         if any(r["question_id"] == qid and r["player"] == player and r["tier"] == tier
                and F.adoptable(r) for r in attempts):
             return True
@@ -289,6 +293,7 @@ class Scheduler:
 
     def jobs(self, snapshots: dict[int, dict], *, paused: set[str], active: set[str]) -> list[Job]:
         self.snapshot_ids = {qid: s["snapshot_id"] for qid, s in snapshots.items()}
+        self._refresh_ids = {qid for qid, s in snapshots.items() if s.get("round") == "refresh"}
         attempts, aggregates, events, view = self.state()
         with transaction(self.root):
             rows = read_complete(self.jobs_log)
@@ -306,14 +311,14 @@ class Scheduler:
                                                               self.root / "forecasts.jsonl", now=self.now(), cfg=self.cfg))
         enabled = load_players_enabled()
         sealed = {a["question_id"] for a in aggregates if (self.continuous or a.get("scheduler_campaign_id") == self.campaign["campaign_id"])
-                  and a.get("completion_status") == "complete_local"
+                  and a.get("completion_status") == "complete_local" and a.get("round") != "refresh"
                   and (not self.continuous or a.get("question_snapshot_id") == self.snapshot_ids.get(a["question_id"]))}
         first, second = [], []
         unfinished_first = False
         high_first = False
         for entry in self.campaign["questions"]:
             qid, snap = entry["question_id"], snapshots.get(entry["question_id"])
-            if qid in sealed or snap is None or F.eligible(snap, self.cfg, self.now()):
+            if qid in sealed or snap is None or snap.get("round") == "refresh" or F.eligible(snap, self.cfg, self.now()):
                 continue
             deadline = F.decision_deadline(snap, self.cfg)
             if deadline is None:
@@ -347,13 +352,125 @@ class Scheduler:
             candidates = []
         else:
             candidates = first if unfinished_first else second
+        if not candidates and not unfinished_first and not active and self.campaign.get("version") == MP.CAMPAIGN_VERSION_V2 and MP.refresh_enabled(self.campaign):
+            candidates = self._refresh_jobs(snapshots, attempts, rows, view, enabled, paused | waiting)
         return order_jobs(candidates, now=self.now(), urgent_slack_s=self.campaign["urgent_slack_s"])
+
+    @staticmethod
+    def _refresh_fields(snap):
+        return {k: snap[k] for k in ("round", "initial_aggregate_id", "initial_submission_id")}
+
+    def _refresh_done(self, snap, player, tier, rows):
+        return any(r.get("question_id") == snap["question_id"] and
+                   r.get("question_snapshot_id") == snap["snapshot_id"] and
+                   all(r.get(k) == v for k, v in self._refresh_fields(snap).items()) and r.get("player") == player and r.get("tier") == tier and
+                   r.get("type") in ("market_pulse_job_dispatched", "scheduler_job_finished")
+                   for r in rows)
+
+    def _refresh_note(self, snap, player, tier, outcome, *, reason=None, dispatch=False):
+        row = {"type": "market_pulse_job_dispatched" if dispatch else "scheduler_job_finished",
+               "version": VERSION, "run_id": self.run_id, "campaign_id": self.campaign["campaign_id"],
+               "question_id": snap["question_id"], "question_snapshot_id": snap["snapshot_id"],
+               "player": player, "tier": tier, "outcome": outcome, "reason": reason,
+               "finished_at": to_iso(self.now()), "record_id": new_id("job"), **self._refresh_fields(snap)}
+        append_record(self.jobs_log, row)
+        return row
+
+    def _refresh_jobs(self, snapshots, attempts, rows, view, enabled, unavailable):
+        """Only called after all ordinary candidate work and in-flight work drain."""
+        with transaction(self.root):
+            rounds = read_complete(self.root / MPR.LOG)
+            jobs = []
+            # Complete an admitted question before starting another refresh.
+            items = sorted((s for s in snapshots.values() if s.get("round") == "refresh"),
+                           key=lambda s: (MPR.state(rounds, s["question_id"]).get("type") != MPR.STARTED,
+                                          F.decision_deadline(s, self.cfg), s["question_id"]))
+            for snap in items:
+                qid = snap["question_id"]
+                prior = MPR.state(rounds, qid)
+                if prior.get("type") == MPR.FINISHED or (prior.get("type") == MPR.SKIPPED
+                        and prior["question_snapshot_id"] == snap["snapshot_id"]):
+                    continue
+                if any(a.get("question_id") == qid and a.get("question_snapshot_id") == snap["snapshot_id"]
+                       and a.get("round") == "refresh" and a.get("completion_status") == "complete_local"
+                       for a in read_complete(self.root / "aggregates.jsonl")):
+                    continue
+                if prior.get("type") == MPR.STARTED and prior["question_snapshot_id"] != snap["snapshot_id"]:
+                    continue
+                deadline = F.decision_deadline(snap, self.cfg)
+                estimates = {p: B.duration_estimate(attempts, p, 1, self.cfg) for p in PLAYERS}
+                if prior.get("type") != MPR.STARTED:
+                    if deadline is None or not MPR.in_window(snap, self.now()) or (deadline - self.now()).total_seconds() <= max(estimates.values()):
+                        MPR.record(self.root, snap, MPR.SKIPPED, self.now(), reason="insufficient_research_time")
+                        continue
+                    if all(not enabled[p] or p in unavailable for p in PLAYERS):
+                        MPR.record(self.root, snap, MPR.SKIPPED, self.now(), reason="no_available_lines")
+                        continue
+                tier = 1 if any(not self._refresh_done(snap, p, 1, rows) for p in PLAYERS) else 2
+                if tier == 2 and not E.evaluate(snap, attempts, audit_events=view, now=self.now())["escalation"]["candidate"]:
+                    continue
+                for p in PLAYERS:
+                    if self._refresh_done(snap, p, tier, rows):
+                        continue
+                    estimate = estimates[p] if tier == 1 else B.duration_estimate(attempts, p, 2, self.cfg)
+                    reason = ("line_unavailable" if not enabled[p] or p in unavailable else
+                              "insufficient_research_time" if deadline is None or (deadline - self.now()).total_seconds() <= estimate else None)
+                    if reason:
+                        rows.append(self._refresh_note(snap, p, tier, "not_admitted", reason=reason))
+                    else:
+                        jobs.append(Job(p, tier, qid, snap, "market_pulse", deadline, estimate))
+                if jobs:
+                    return jobs
+            return jobs
+
+    def _finalize_refresh(self, snap, attempts, aggregates, events, view, jobs, expired):
+        qid = snap["question_id"]
+        prior = MPR.state(read_complete(self.root / MPR.LOG), qid)
+        if prior.get("type") != MPR.STARTED or prior.get("question_snapshot_id") != snap["snapshot_id"]:
+            return False
+        if any(key[0] == qid for key in self._refresh_active):
+            return False
+        existing = next((a for a in reversed(aggregates) if a.get("question_id") == qid and
+                         a.get("question_snapshot_id") == snap["snapshot_id"] and a.get("round") == "refresh"
+                         and a.get("completion_status") == "complete_local" and not a.get("submission_eligible")), None)
+        if existing is not None:
+            if existing["status"] != "ready":
+                MPR.record(self.root, snap, MPR.FINISHED, self.now(), reason="no_clean_inputs")
+                return False
+            ready = self._comment(snap, existing, attempts, aggregates, events)
+            if not ready and any(r.get("type") == "comment_failed" and r.get("aggregate_id") == existing["record_id"]
+                                 for r in read_complete(self.root / "comments.jsonl")) and not any(
+                    r.get("type") == "comment" and r.get("aggregate_id") == existing["record_id"]
+                    for r in read_complete(self.root / "comments.jsonl")):
+                MPR.record(self.root, snap, MPR.FINISHED, self.now(), reason="comment_or_audit_rejected")
+            return ready
+        if not expired:
+            if not all(self._refresh_done(snap, p, 1, jobs) for p in PLAYERS):
+                return False
+            candidate = E.evaluate(snap, attempts, audit_events=view, now=self.now())
+            if candidate["escalation"]["candidate"] and not all(self._refresh_done(snap, p, 2, jobs) for p in PLAYERS):
+                return False
+        # Strict selection only: D149 salvage is never used for a refresh.
+        final = A.build_aggregate(snap, attempts, stage="final", audit_events=view, now=self.now())
+        final.update(completion_status="complete_local", scheduler_campaign_id=self.campaign["campaign_id"],
+                     scheduler_version=VERSION, completion_reason="decision_deadline" if expired else "available_lines_accounted_for",
+                     submission_eligible=False, **self._refresh_fields(snap))
+        append_record(self.root / "aggregates.jsonl", final)
+        aggregates.append(final)
+        if final["status"] != "ready":
+            MPR.record(self.root, snap, MPR.FINISHED, self.now(), reason="no_clean_inputs")
+            return False
+        ready = self._comment(snap, final, attempts, aggregates, events)
+        if not ready:
+            MPR.record(self.root, snap, MPR.FINISHED, self.now(), reason="comment_or_audit_rejected")
+        return ready
 
     def _protected(self, player, priority="main"):
         attempts, _, _, _ = self.state()
         rows = read_complete(self.jobs_log)
         return sum(not self._terminal(q["question_id"], player, 1, attempts, rows) for q in self.campaign["questions"]
-                   if priority == "market_pulse" or q["priority"] != "market_pulse")
+                   if (priority == "market_pulse" or q["priority"] != "market_pulse")
+                   and q["question_id"] not in getattr(self, "_refresh_ids", set()))
 
     def execute(self, job: Job) -> dict:
         self._recover(job.player)
@@ -367,6 +484,9 @@ class Scheduler:
                   "question_snapshot_id": job.snapshot["snapshot_id"], "player": job.player, "tier": job.tier,
                   "urgent_override": job.urgent_override, "estimated_completion_s": job.estimate_s,
                   "started_at": to_iso(self.now())}
+        refresh = job.snapshot.get("round") == "refresh"
+        if refresh:
+            result.update(self._refresh_fields(job.snapshot))
         if not pf.ok:
             result.update(outcome="preflight_blocked", preflight=pf.summary())
         else:
@@ -377,12 +497,20 @@ class Scheduler:
                     low_priority_protected=(2*self.campaign['expected_new_questions']+self.campaign['repair_reserve']
                         +2*sum(q['priority']!='market_pulse' for q in self.campaign['questions'])
                         if job.priority=='market_pulse' else 0))
+            refresh_rechecked = False
             def recheck():
+                nonlocal refresh_rechecked
                 if self.execution_deadline is not None and self.now() >= self.execution_deadline:
                     raise F.QuestionDone("cycle time limit")
                 if hash_obj(load_run_config()) != self.campaign["run_config_sha256"] or hash_obj(load_quota_policy()) != self.campaign["quota_policy_sha256"]:
                     raise F.LineStop("campaign configuration changed during execution")
-                latest = self.provider().get(job.question_id)
+                if refresh and (job.deadline - self.now()).total_seconds() <= job.estimate_s:
+                    raise F.QuestionDone("insufficient time for refresh research")
+                if refresh and not refresh_rechecked and getattr(self.provider, "refresh_after_job", False):
+                    latest = self.provider(force=True).get(job.question_id)
+                    refresh_rechecked = True
+                else:
+                    latest = self.provider().get(job.question_id)
                 if latest is None or hash_obj(latest) != hash_obj(job.snapshot):
                     raise F.QuestionDone("question snapshot revised; no stale-input call")
                 if reason := F.eligible(latest, self.cfg, self.now()):
@@ -427,7 +555,7 @@ class Scheduler:
                     result["outcome"] = "budget_skipped"
                 if output.get("outcome") in ("timeout", "cli_error", "tool_denied", "incomplete"):
                     past = F.history(ctx.forecasts_log, job.player, job.question_id, job.tier)
-                    if any(r.get("attempt_kind") == "rerun" and (not self.continuous or
+                    if not refresh and any(r.get("attempt_kind") == "rerun" and (not self.continuous or
                            r.get("question_snapshot_id") == job.snapshot["snapshot_id"]) for r in past):
                         result.update(outcome="attempts_exhausted", last_error=output["outcome"])
             except F.QuestionDone as exc:
@@ -462,7 +590,7 @@ class Scheduler:
         decisions = result.get("admissions") or []
         budget_reason = (decisions[-1].get("reason") if decisions else None) or reason.removeprefix(
             "budget_skipped: ").removeprefix("budget admission denied: ")
-        if result.get("outcome") in ("not_admitted", "budget_skipped", "stopped_waiting") \
+        if not refresh and result.get("outcome") in ("not_admitted", "budget_skipped", "stopped_waiting") \
                 and budget_reason in TEMPORARY_BUDGET_REASONS:
             retry = to_iso(self.now() + timedelta(seconds=FS.TEMPORARY_RECHECK_S))
             if budget_reason == "weekly_attempt_capacity_reserved_or_exhausted":
@@ -475,6 +603,8 @@ class Scheduler:
                     retry = stops[-1]["until"]
             result.update(outcome="budget_wait", budget_reason=budget_reason, reevaluate_after=retry,
                           budget_window_end=self.campaign["budget_window_end"])
+        if refresh:
+            result.update(self._refresh_fields(job.snapshot))
         result["record_id"] = new_id("job")
         result["finished_at"] = to_iso(self.now())
         with transaction(self.root):
@@ -491,6 +621,12 @@ class Scheduler:
             for entry in self.campaign["questions"]:
                 qid = entry["question_id"]
                 snap = snapshots.get(qid)
+                if snap is not None and snap.get("round") == "refresh":
+                    deadline = F.decision_deadline(snap, self.cfg)
+                    if self._finalize_refresh(snap, attempts, aggregates, events, view, jobs,
+                                              deadline is None or self.now() >= deadline):
+                        newly_ready.append(qid)
+                    continue
                 # Finalization must observe the same dynamic numeric gate as job
                 # admission, including older snapshots without scaling metadata.
                 # An expired but otherwise supported snapshot may still finalize.
@@ -499,6 +635,7 @@ class Scheduler:
                     continue
                 existing = next((a for a in reversed(aggregates) if (self.continuous or a.get("scheduler_campaign_id") == self.campaign["campaign_id"])
                                  and a["question_id"] == qid and a.get("completion_status") == "complete_local"
+                                 and a.get("round") != "refresh"
                                  and not a.get("submission_eligible")
                                  and (not self.continuous or a.get("question_snapshot_id") == self.snapshot_ids.get(qid))), None)
                 scoped = {**snap, "forecast_scope": "snapshot"} if (self.continuous and snap is not None) else snap
@@ -660,11 +797,11 @@ class Scheduler:
 
     def _pending_deadlines(self, snapshots):
         with transaction(self.root):
-            sealed = {a.get("question_snapshot_id") for a in read_complete(self.root / "aggregates.jsonl")
+            sealed = {(a.get("question_snapshot_id"), a.get("round") == "refresh") for a in read_complete(self.root / "aggregates.jsonl")
                       if (self.continuous or a.get("scheduler_campaign_id") == self.campaign["campaign_id"])
                       and a.get("completion_status") == "complete_local"}
         return [F.decision_deadline(s, self.cfg) for s in snapshots.values()
-                if s["snapshot_id"] not in sealed]
+                if (s["snapshot_id"], s.get("round") == "refresh") not in sealed]
 
     def _wait_timeout(self, snapshots):
         if not self.continuous:
@@ -704,14 +841,31 @@ class Scheduler:
                         self.finalize(snapshots)
                     if (self.execution_deadline is None or self.now() < self.execution_deadline) and len(results) + len(active) < max_jobs:
                         jobs = self.jobs(snapshots, paused=paused, active={j.player for j in active.values()})
+                        if jobs and jobs[0].snapshot.get("round") == "refresh" and getattr(self.provider, "refresh_after_job", False):
+                            fresh = self.provider(force=True)
+                            if fresh != snapshots:
+                                # New high-priority work or a revised close time takes precedence.
+                                continue
                         for job in jobs:
                             if job.player in {j.player for j in active.values()} or len(results) + len(active) >= max_jobs:
                                 continue
                             if self.execution_deadline is not None and self.now() >= self.execution_deadline:
                                 break
+                            if job.snapshot.get("round") == "refresh":
+                                with transaction(self.root):
+                                    prior = MPR.state(read_complete(self.root / MPR.LOG), job.question_id)
+                                    if prior.get("type") == MPR.FINISHED or (prior.get("type") == MPR.STARTED
+                                            and prior["question_snapshot_id"] != job.snapshot["snapshot_id"]):
+                                        continue
+                                    if prior.get("type") != MPR.STARTED:
+                                        MPR.record(self.root, job.snapshot, MPR.STARTED, self.now())
+                                    self._refresh_note(job.snapshot, job.player, job.tier, "dispatched", dispatch=True)
+                                self._refresh_active.add((job.question_id, job.player, job.tier))
                             active[pool.submit(self.execute, job)] = job
                     if not active:
                         if self.continuous:
+                            if self.campaign.get("version") == MP.CAMPAIGN_VERSION_V2 and any(s.get("round") == "refresh" for s in snapshots.values()):
+                                self.finalize(snapshots)
                             deadlines = self._pending_deadlines(snapshots)
                             if self.handoff_deadline is not None and self.now() >= self.handoff_deadline:
                                 self.handoff = True
@@ -726,6 +880,7 @@ class Scheduler:
                     completed, _ = wait(active, timeout=self._wait_timeout(snapshots), return_when=FIRST_COMPLETED)
                     for future in completed:
                         job = active.pop(future)
+                        self._refresh_active.discard((job.question_id, job.player, job.tier))
                         try:
                             result = future.result()
                         except Exception as exc:
@@ -735,10 +890,12 @@ class Scheduler:
                                 "campaign_id": self.campaign["campaign_id"], "player": job.player, "tier": job.tier,
                                 "question_id": job.question_id, "question_snapshot_id": job.snapshot["snapshot_id"],
                                 "outcome": "line_error", "reason": type(exc).__name__, "finished_at": to_iso(self.now())}
+                            if job.snapshot.get("round") == "refresh":
+                                result.update(self._refresh_fields(job.snapshot))
                             with transaction(self.root):
                                 append_record(self.jobs_log, result)
                         results.append(result)
-                        if result.get("outcome") not in TERMINAL:
+                        if job.snapshot.get("round") != "refresh" and result.get("outcome") not in TERMINAL:
                             paused.add(job.player)
                         # A production provider refreshes the live exclusion index after each item.
                         from m2_campaign import SafeSnapshots

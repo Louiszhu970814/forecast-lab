@@ -42,6 +42,7 @@ from flab.workdir import PROJECT_ROOT, make_attempt_dir, remove_attempt_dir  # n
 from flab import fail_soft as FS, orphan  # noqa: E402
 from poll_questions import latest_snapshots  # noqa: E402
 import numeric as N
+import market_round as MR
 from question_types import is_supported
 
 DATA = PROJECT_ROOT / "data"
@@ -84,6 +85,10 @@ def _template(name: str) -> string.Template:
 
 
 def forecast_prompt(snapshot: dict[str, Any], today: str) -> str:
+    return MR.extend_prompt(snapshot, _forecast_prompt(snapshot, today), PROMPTS)
+
+
+def _forecast_prompt(snapshot: dict[str, Any], today: str) -> str:
     qtype = snapshot["question_type"]
     if qtype in N.TYPES:
         return _template(f"{N.PROMPT_VERSION}.md").substitute(
@@ -626,12 +631,15 @@ def starts_log(forecasts_log: Path) -> Path:
     return forecasts_log.with_name("forecast_attempt_starts.jsonl")
 
 
-def unresolved_starts(ctx: Context, question_id: int, past: list[dict[str, Any]]) -> list[str]:
+def unresolved_starts(ctx: Context, question_id: int, past: list[dict[str, Any]], *,
+                      snapshot: dict[str, Any] | None = None) -> list[str]:
     """A process can die after invoking a CLI but before saving its outcome. Never silently rerun it."""
     log = starts_log(ctx.forecasts_log)
     completed = {r["attempt_id"] for r in past}
     return [r["attempt_id"] for r in read_records(log) if r.get("player") == ctx.player
             and r.get("question_id") == question_id and r.get("tier") == ctx.tier
+            and (snapshot is None or MR.matches(r, snapshot)
+                 or (MR.is_refresh(snapshot) and MR.is_refresh(r)))
             and r["attempt_id"] not in completed] if log.exists() else []
 
 
@@ -914,10 +922,23 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         ctx.recheck_inputs()
     player, qid = ctx.player, snap["question_id"]
     inputs = ctx.reconciliation or {}
+    round_fields = MR.fields(snap)
+    numeric = snap["question_type"] in N.TYPES
+    if kind == "format_repair":
+        prompt_version = N.REPAIR_VERSION if numeric else ("repair_v2" if ctx.tier == 2 else REPAIR_PROMPT_VERSION)
+    elif ctx.tier == 2:
+        prompt_version = inputs.get("prompt_version")  # frozen bundle, including its historical version
+    else:
+        prompt_version = MR.prompt_version(snap, N.PROMPT_VERSION if numeric else PROMPT_VERSION)
+    if ((prev is not None and not MR.matches(prev, snap))
+            or (ctx.tier == 2 and not MR.matches(inputs, snap))):
+        raise PreflightError("attempt inputs belong to a different forecast round")
     if ctx.tier == 2 and (not inputs.get("input_attempt_ids") or
                          ctx.cfg["players"][player]["tier2"].get("subagents_enabled") is not False):
         raise PreflightError("tier 2 requires audited inputs and disabled subagents")
     repair = kind == "format_repair"
+    if MR.is_refresh(snap) and kind == "rerun":
+        raise QuestionDone("refresh permits one base attempt per line/tier")
     model_cfg = ctx.cfg["players"][player][f"tier{ctx.tier}"]
     # A D158 base can be awaiting its one tool-less repair at the D160 cutover.
     repair_base = prev if repair and ctx.cfg.get("version") == "run_config_v8" else None
@@ -1052,6 +1073,10 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         # so that question stays unresolved instead of obtaining a fresh attempt budget.
         start_record = {
             "type": "forecast_attempt_started", "attempt_id": attempt_id, "run_id": ctx.run_id,
+            **round_fields,
+            **({"prompt_version": prompt_version, "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                "tournament_id": snap.get("tournament_id"), "post_id": snap.get("post_id"),
+                "question_type": snap["question_type"]} if MR.is_refresh(snap) else {}),
             "requested_model_id": req.model, "requested_effort": req.effort, **route_metadata,
             "player": player, "question_id": qid, "question_snapshot_id": snap.get("snapshot_id"),
             "tier": ctx.tier, "attempt_kind": kind, "prev_attempt_id": (prev or {}).get("attempt_id"),
@@ -1066,7 +1091,8 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
             if kind == "rerun" and prev and prev.get("error_type") == "tool_scope_violation":
                 from line_recovery import retry_grant
                 prior = history(ctx.forecasts_log, player, qid, tier=ctx.tier)
-                prior = [r for r in prior if not ctx.continuous or r.get("question_snapshot_id") == snap.get("snapshot_id")]
+                prior = [r for r in prior if MR.matches(r, snap)
+                         and (not ctx.continuous or r.get("question_snapshot_id") == snap.get("snapshot_id"))]
                 grant = retry_grant(ctx.forecasts_log.parent, prior, prev, now=ctx.now())
                 if not grant:
                     raise QuestionDone("recovery grant no longer available")
@@ -1154,7 +1180,7 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
     usage = {"raw": result.usage_raw, **result.usage}
     rec = {
         "type": "forecast_attempt", "record_id": new_id("fc"), "run_id": ctx.run_id, "mode": "local",
-        "pipeline_version": PIPELINE_VERSION,
+        "pipeline_version": PIPELINE_VERSION, **round_fields,
         **({"purpose": "closed_practice", "practice_contract": ctx.closed_practice,
              "official_submission_eligible": False} if practice_cutoff else {}),
         "attempt_id": attempt_id, "prev_attempt_id": (prev or {}).get("attempt_id"), "tier": ctx.tier, "attempt_kind": kind,
@@ -1168,8 +1194,7 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         **route_metadata,
         "reported_model_id": result.reported_model_id, "model_check": result.model_check,
         "inherited_model_mismatch": inherited_mismatch,
-        "cli_version": result.cli_version, "prompt_version": ("repair_v2" if ctx.tier == 2 else REPAIR_PROMPT_VERSION) if repair else
-            (inputs.get("prompt_version") if ctx.tier == 2 else PROMPT_VERSION),
+        "cli_version": result.cli_version, "prompt_version": prompt_version,
         "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
         "schema_version": V.SCHEMA_VERSION, "schema_sha256": V.schema_sha256(sch),
         "run_config_version": ctx.cfg.get("version"),
@@ -1205,9 +1230,7 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
         "preflight_waivers": ctx.preflight.waivers,
     }
     if snap["question_type"] in N.TYPES:
-        rec.update(prompt_version=N.REPAIR_VERSION if repair else
-                   (inputs.get("prompt_version") if ctx.tier == 2 else N.PROMPT_VERSION),
-                   schema_version=N.SCHEMA_VERSION, percentiles=outcome.percentiles,
+        rec.update(schema_version=N.SCHEMA_VERSION, percentiles=outcome.percentiles,
                    continuous_cdf=outcome.continuous_cdf, cdf_version=N.CDF_VERSION,
                    cdf_sha256=V.hash_obj(outcome.continuous_cdf) if outcome.continuous_cdf is not None else None)
     if ctx.tier == 2:
@@ -1303,13 +1326,22 @@ def forecast_question(ctx: Context, snap: dict[str, Any]) -> dict[str, Any]:
     """
     recover_interrupted(ctx)
     qid = snap["question_id"]
-    all_past = history(ctx.forecasts_log, ctx.player, qid, tier=ctx.tier)
-    past = [r for r in all_past if not ctx.continuous or r.get("question_snapshot_id") == snap["snapshot_id"]]
+    line_history = history(ctx.forecasts_log, ctx.player, qid, tier=ctx.tier)
+    all_past = [r for r in line_history if MR.matches(r, snap)]
+    refresh = MR.is_refresh(snap)
+    if refresh and any(MR.is_refresh(r) and not MR.matches(r, snap) for r in line_history):
+        return {"question_id": qid, "attempts": [], "selected_attempt_id": None,
+                "outcome": "attempts_exhausted", "reason": "refresh initial links changed after research started"}
+    past = [r for r in all_past if not (ctx.continuous or refresh)
+            or r.get("question_snapshot_id") == snap["snapshot_id"]]
+    if refresh and len(past) != len(all_past):
+        return {"question_id": qid, "attempts": [], "selected_attempt_id": None,
+                "outcome": "attempts_exhausted", "reason": "refresh snapshot changed after research started"}
     chosen = next((r for r in past if adoptable(r)), None)
     if chosen:
         return {"question_id": qid, "attempts": [], "selected_attempt_id": chosen["attempt_id"],
                 "outcome": "already_selected"}
-    unresolved = unresolved_starts(ctx, qid, all_past)
+    unresolved = unresolved_starts(ctx, qid, all_past, snapshot=snap)
     if unresolved:
         return {"question_id": qid, "attempts": [], "selected_attempt_id": None,
                 "outcome": "interrupted_attempt_unresolved", "unresolved_attempt_ids": unresolved,
@@ -1322,10 +1354,11 @@ def forecast_question(ctx: Context, snap: dict[str, Any]) -> dict[str, Any]:
                       and isinstance(past[-1].get("repair_raw_text"), str) else None)
     if pending_repair is None and any(r["attempt_kind"] == "rerun" for r in bases):
         return {"question_id": qid, "attempts": [], "selected_attempt_id": None, "outcome": "attempts_exhausted"}
-    if pending_repair is None and bases and not _may_rerun(past, bases[0], recovery_root=ctx.forecasts_log.parent, now=ctx.now()):
+    if pending_repair is None and bases and (refresh or not _may_rerun(
+            past, bases[0], recovery_root=ctx.forecasts_log.parent, now=ctx.now())):
         return {"question_id": qid, "attempts": [], "selected_attempt_id": None,
                 "outcome": "attempts_exhausted", "reason": f"initial failed with {bases[0]['error_type'] or bases[0]['validation_status']}"}
-    kinds = ["rerun"] if bases else ["initial", "rerun"]
+    kinds = ([] if bases else ["initial"]) if refresh else (["rerun"] if bases else ["initial", "rerun"])
     prev = past[-1] if past else None
     sch = V.question_schema(snap, tier=ctx.tier)
     prompt = ctx.reconciliation["prompt"] if ctx.tier == 2 else forecast_prompt(snap, ctx.now().date().isoformat())
@@ -1339,7 +1372,7 @@ def forecast_question(ctx: Context, snap: dict[str, Any]) -> dict[str, Any]:
                                basis=pending_repair["repair_basis"],
                                prompt=repair_prompt(snap, raw, pending_repair["repair_basis"], tier=ctx.tier))
             chain.append(last)
-            if adoptable(last) or pending_repair["attempt_kind"] == "rerun" or not _may_rerun(past + chain, bases[0], recovery_root=ctx.forecasts_log.parent, now=ctx.now()):
+            if adoptable(last) or refresh or pending_repair["attempt_kind"] == "rerun" or not _may_rerun(past + chain, bases[0], recovery_root=ctx.forecasts_log.parent, now=ctx.now()):
                 kinds = []
             prev = last
         for kind in kinds:
@@ -1349,7 +1382,7 @@ def forecast_question(ctx: Context, snap: dict[str, Any]) -> dict[str, Any]:
                 last = run_attempt(ctx, snap, kind="format_repair", sch=sch, prev=base, basis=base["_basis"],
                                    prompt=repair_prompt(snap, base["_raw_text"], base["_basis"], tier=ctx.tier))
                 chain.append(last)
-            if adoptable(last) or kind == "rerun" or not _may_rerun(past + chain, bases[0] if bases else base, recovery_root=ctx.forecasts_log.parent, now=ctx.now()):
+            if adoptable(last) or refresh or kind == "rerun" or not _may_rerun(past + chain, bases[0] if bases else base, recovery_root=ctx.forecasts_log.parent, now=ctx.now()):
                 break
             prev = last
     except QuestionDone as exc:
