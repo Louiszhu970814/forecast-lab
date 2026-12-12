@@ -159,3 +159,9 @@
 - 套用程式：`data/operations/d164-market-pulse-refresh-20261209/apply.py`（先持 8 鎖安裝檔案＋smoke，再以 `d164_handoff.py --apply` 接續）。期限 2026-12-14 16:00Z。
 - **已套用**：2026-12-09T01:11:42Z 安裝（8 鎖、smoke 通過）並接續為 `d164_market_pulse_20261209T011142Z`（`continuous_v12`），三線本週已用各 6；live 完整離線測試 3955 passed；套用後首輪 cycle complete。
 - 待觀察：12-14 16:00～17:00Z 最後一波 9 題初答；12-17 22:00Z（46211）與 12-20 22:00Z（其餘 8 題）起的重算是否開始、送出（看 `data/market_pulse_refresh.jsonl` 與 submissions 的 `round: refresh`，**不讀預測內容**）。結算後依 PLAN §4.3 D164 事先登記做描述性分析。
+
+### D165　GPT 兩層改用 GPT-6.3 Astra high（PLAN v1.119）
+
+- 2026-12-12T06:36:30Z 持鎖接續 D164，現行窗口 `d165_gpt63_astra_20261212`。初估與複核均明確指定 `gpt-6.3-astra`、`high`。既有嘗試的格式修復保留原設定。Claude、Gemini、Market Pulse 與週界不變。
+- Codex 0.177.3 受限目錄停用額外用戶端工具探索，保留託管搜尋。首次工具清單無法確認，其後兩次 Smarkets 開頁失敗。GPT 驗收改用既有候選 Manifold，兩層各 29 項通過。五輪共 15 次呼叫含失敗紀錄，已列入週計數。套用時 GPT 47/200、Claude 和 Gemini 各 33/200。
+- 完整離線測試 3,960 項通過。套用後 GPT 兩層前檢均無錯誤或警告。備份、驗收紀錄與收據見 `data/operations/d165-gpt63-astra-20261212/`。舊有已關題的 unknown 維持原對帳流程。

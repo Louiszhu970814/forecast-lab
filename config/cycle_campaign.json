@@ -1,12 +1,12 @@
 {
   "version": "continuous_v12",
-  "campaign_id": "d164_market_pulse_20261209T011142Z",
+  "campaign_id": "d165_gpt63_astra_20261212",
   "venues": [
     "main",
     "minibench",
     "market_pulse"
   ],
-  "budget_window_start": "2026-12-09T01:11:42.355Z",
+  "budget_window_start": "2026-12-12T06:36:29.985Z",
   "budget_window_end": "2026-12-15T04:00:00.000Z",
   "weekly_attempt_caps": {
     "claude": 200,
@@ -16,7 +16,7 @@
   "expected_new_questions": 10,
   "repair_reserve": 2,
   "urgent_slack_s": 120,
-  "run_config_sha256": "936cc71ea947673368aa398dbae1cc89b0dac55d0fcb90c0d1970cf6750fa3a3",
+  "run_config_sha256": "3d75e634c21bd8b6143dd2de912b501425db7bdc783e92fcc8c707ede4c6db18",
   "quota_policy_sha256": "024e27efdc4be7f2dfdfc3a86b51959eead05db55c1ed3c19858cf8ee3bfc5ab",
   "discovery": {
     "version": "discovery_v1",
@@ -39,10 +39,10 @@
   "renewed_from": "auto_20261201T0400Z",
   "renewal_authorization": "PLAN D149",
   "budget_handoff": {
-    "version": "budget_handoff_v9",
-    "source_campaign_id": "auto_20261208T0400Z",
-    "source_sha256": "9a345dcd70382553388a104a7b0dfca2438a486b085ecd3194d905d788df2771",
+    "version": "budget_handoff_v4",
+    "source_campaign_id": "d164_market_pulse_20261209T011142Z",
+    "source_sha256": "c77ce15fbea953a0292298d1a98a7ab68f87c39f5c88fdbc801174ff73bc781f",
     "accounting_start": "2026-12-08T04:00:00.000Z",
-    "authorization": "PLAN D164"
+    "authorization": "PLAN D165"
   }
 }

@@ -59,7 +59,7 @@ def _successor(source: dict, campaign_id: str, start, run_config: dict, authoriz
 
 def test_run_config_v5_changes_only_forecast_timeouts() -> None:
     cfg = load_run_config()
-    assert cfg["version"] == "run_config_v8"
+    assert cfg["version"] == "run_config_v9"
     cfg = copy.deepcopy(cfg)
     for tier, effort in (("tier1", "medium"), ("tier2", "high")):
         cfg["players"]["gpt"][tier].update(model="gpt-6-astra", effort=effort)

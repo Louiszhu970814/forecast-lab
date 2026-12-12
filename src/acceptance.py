@@ -872,7 +872,9 @@ def _run_line(player: str, *, production: bool, run_id: str, tier: int = 1,
         fx.close()
 
     # positive
-    market = pick_market()
+    # Codex fetches on the provider network. A local HTTP 200 is not evidence
+    # of hosted availability. Use the first public candidate and verify the open.
+    market = MARKET_CANDIDATES[0] if player == "gpt" else pick_market()
     label, token = challenge()
     pos_dir = make_attempt_dir()
     try:

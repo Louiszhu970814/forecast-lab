@@ -27,7 +27,8 @@ SETTING = {
 }
 
 
-SUPPORTED_RUN_CONFIGS = {"run_config_v6", "run_config_v7", "run_config_v8"}
+NEON_RUN_CONFIGS = {"run_config_v8", "run_config_v9"}
+SUPPORTED_RUN_CONFIGS = {"run_config_v6", "run_config_v7"} | NEON_RUN_CONFIGS
 
 
 def validate(cfg):
@@ -36,7 +37,7 @@ def validate(cfg):
         return
     if cfg.get("version") not in SUPPORTED_RUN_CONFIGS or setting != SETTING or type(setting.get("use_ai_credits_before_restore")) is not bool:
         raise ValueError("D157 requires the exact bounded routing authorization")
-    profiles = PRIMARY_PROFILES if cfg["version"] == "run_config_v8" else CARBON_PROFILES
+    profiles = PRIMARY_PROFILES if cfg["version"] in NEON_RUN_CONFIGS else CARBON_PROFILES
     for tier, expected in profiles.items():
         profile = cfg["players"]["gemini"][f"tier{tier}"]
         if any(profile.get(key) != value for key, value in expected.items()):
@@ -69,7 +70,7 @@ def metadata(cfg, root, now):
     if not active(cfg, now):
         return {}
     fallback = fallback_active(cfg, root, now)
-    primary_route = "neon" if cfg["version"] == "run_config_v8" else "carbon"
+    primary_route = "neon" if cfg["version"] in NEON_RUN_CONFIGS else "carbon"
     return {"agy_routing_version": VERSION, "agy_route": "opus_fallback" if fallback else primary_route,
             "source_cli": "agy", "model_family": "claude" if fallback else "gemini",
             "quota_group": "3p" if fallback else "gemini", "restore_at_utc": RESTORE}

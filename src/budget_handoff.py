@@ -17,7 +17,7 @@ ADVISORY_CREDITS_HANDOFF_VERSION = "budget_handoff_v8"
 MARKET_REFRESH_HANDOFF_VERSION = "budget_handoff_v9"
 MAX_CONFIG_LINKS = 4
 # Each run_config upgrade inside a live window is authorized by its own PLAN decision.
-CONFIG_HANDOFF_AUTHORIZATIONS = frozenset({"PLAN D151", "PLAN D152", "PLAN D157", "PLAN D158", "PLAN D160"})
+CONFIG_HANDOFF_AUTHORIZATIONS = frozenset({"PLAN D151", "PLAN D152", "PLAN D157", "PLAN D158", "PLAN D160", "PLAN D165"})
 
 
 def superseded(campaign_id, rows):
@@ -248,7 +248,9 @@ def config_handoff_ancestors(policy, rows, *, seen=()):
     gpt_cap_handoff = isinstance(setting, dict) and setting.get("version") == GPT_CAP_HANDOFF_VERSION
     advisory_credits = isinstance(setting, dict) and setting.get("version") == ADVISORY_CREDITS_HANDOFF_VERSION
     policy_handoff = credits_handoff or cap_handoff or gpt_cap_handoff or advisory_credits
-    if policy.get("version") != "continuous_v11" or not isinstance(setting, dict) or set(setting) != {
+    d165 = isinstance(setting, dict) and setting.get("authorization") == "PLAN D165"
+    campaign_version = "continuous_v12" if d165 else "continuous_v11"
+    if policy.get("version") != campaign_version or not isinstance(setting, dict) or set(setting) != {
             "version", "source_campaign_id", "source_sha256", "accounting_start", "authorization"} \
             or setting.get("version") not in (CONFIG_HANDOFF_VERSION, CREDITS_HANDOFF_VERSION, CAP_HANDOFF_VERSION, GPT_CAP_HANDOFF_VERSION, ADVISORY_CREDITS_HANDOFF_VERSION) \
             or (setting.get("authorization") != "PLAN D156" if advisory_credits else
@@ -259,11 +261,20 @@ def config_handoff_ancestors(policy, rows, *, seen=()):
             or any(k in policy for k in ("rollover", "series_id", "series_sha256", "window_index")):
         raise ValueError("explicit bounded D151/D152 v4, D153 v5, D154 v6, D155 v7 or D156 v8 config handoff required")
     old = registered(setting["source_campaign_id"], rows)
-    if old.get("version") != "continuous_v11" or old["campaign_id"] in (*seen, identity) \
+    if old.get("version") != campaign_version or old["campaign_id"] in (*seen, identity) \
             or setting["source_sha256"] != hash_obj(old) \
             or any(k in old for k in ("rollover", "series_id", "series_sha256", "window_index")):
         raise ValueError("config handoff source identity, version or hash differs")
-    if setting["authorization"] == "PLAN D158":
+    if d165:
+        # Validate D164 independently under its original terminal-link rules.
+        if seen or old.get("budget_handoff", {}).get("version") != MARKET_REFRESH_HANDOFF_VERSION:
+            raise ValueError("D165 requires the registered D164 source and must be terminal")
+        mutable = {"campaign_id", "budget_window_start", "budget_handoff", "run_config_sha256"}
+        if hash_obj({k: v for k, v in policy.items() if k not in mutable}) != hash_obj(
+                {k: v for k, v in old.items() if k not in mutable}):
+            raise ValueError("D165 may only change the run configuration")
+        previous = market_refresh_ancestors(old, rows)
+    elif setting["authorization"] == "PLAN D158":
         # The current weekly window already has four links. Verify its registered
         # D157 source as a complete chain under the original four-link limit.
         if seen or old["campaign_id"] != "d157_agy_routing_20261117" or old.get("budget_handoff", {}).get("authorization") != "PLAN D157":

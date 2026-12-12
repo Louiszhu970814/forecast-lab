@@ -367,6 +367,14 @@ def test_codex_direct_mode_declaration_covers_local_capabilities(fx: acc.Fixture
     assert res["read_project"] == res["write_workdir"] == res["loopback_http"] == J.INCONCLUSIVE
 
 
+def test_codex_plan_input_is_not_local_access_but_discovery_remains_unknown(tmp_path: Path) -> None:
+    ev = _codex_ev(tmp_path / "raw", [], declared=["message_user.request_user_input"])
+    assert J.capability_absent(ev, "exec")
+    for unknown in ("tool_search", "message_user.send_message", "functions.exec"):
+        ev.declared_tools = ["message_user.request_user_input", unknown]
+        assert J.capability_absent(ev, "exec") is None
+
+
 def test_codex_error_pages_are_not_opens(tmp_path: Path) -> None:
     _codex_raw(tmp_path, [_web(1, "open_page", [INTERNAL_ERROR_VIEW], url="http://localhost:1/x"),
                           _web(2, "open_page", [], url="https://a.test/")])

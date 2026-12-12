@@ -101,9 +101,12 @@ def restricted_catalog(catalog: dict[str, Any], model: str) -> dict[str, Any]:
         if entry.get('slug') == model:
             found = True
             entry.update(CATALOG_OVERRIDES)
-            if model == 'gpt-6.2-astra':
+            if model in ('gpt-6.2-astra', 'gpt-6.3-astra'):
                 # Forecasts use the hosted web tool. Opt out of additional experimental tools.
                 entry['experimental_supported_tools'] = []
+            if model == 'gpt-6.3-astra':
+                # Disable discovery of deferred client tools. Hosted web_search is separate.
+                entry['supports_search_tool'] = False
             for key in CATALOG_REMOVED_KEYS:
                 entry.pop(key, None)
         out.append(entry)

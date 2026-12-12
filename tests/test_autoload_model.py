@@ -82,7 +82,7 @@ def test_argv_changes_are_rejected(accepted, fault):
     if fault == 'model': result.argv[result.argv.index('-m') + 1] = 'different-model'
     elif fault == 'effort':
         i = next(i for i, v in enumerate(result.argv) if v.startswith('model_reasoning_effort='))
-        result.argv[i] = 'model_reasoning_effort="high"'
+        result.argv[i] = 'model_reasoning_effort="low"'
     elif fault == 'user_config': result.argv.remove('--ignore-user-config')
     elif fault == 'duplicate_model': result.argv += ['-m', 'different-model']
     elif fault == 'tools': result.argv += ['--enable', 'shell_tool']

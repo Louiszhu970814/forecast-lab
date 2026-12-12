@@ -23,14 +23,14 @@ from test_d152_forecast_timeouts import _successor
 from test_d157_agy_routing import END as RESTORE, NOW, snap
 
 
-@pytest.mark.parametrize("tier,neon,astra", [(1, "high", "xhigh"), (2, "xhigh", "ultra")])
+@pytest.mark.parametrize("tier,neon,astra", [(1, "high", "high"), (2, "xhigh", "high")])
 def test_candidate_profiles_and_repair_argv(tmp_path, tier, neon, astra):
     cfg = load_run_config()
-    assert cfg["version"] == "run_config_v8"
+    assert cfg["version"] == "run_config_v9"
     tier_name = f"tier{tier}"
     for profile in (tier_name, "format_repair"):
         for player, effort, model in (("gemini", neon, f"gemini-4-neon-{neon}"),
-                                      ("gpt", astra, "gpt-6.2-astra")):
+                                      ("gpt", astra, "gpt-6.3-astra")):
             p = cfg["players"][player][tier_name]
             assert (p["model"], p["effort"]) == (model, effort)
             req = replace(_make_req(tmp_path, profile=profile, model=p["model"], effort=p["effort"]), player=player)
@@ -133,13 +133,20 @@ def test_neon_acceptance_uses_only_subscription_with_positive_balance(tmp_path, 
         assert requests == []
 
 
-@pytest.mark.parametrize("player", ["gemini", "gpt"])
-def test_deferred_d158_repair_keeps_original_profile_after_cutover(env, monkeypatch, player):
+@pytest.mark.parametrize("player,version", [("gemini", "run_config_v7"), ("gpt", "run_config_v7"),
+                                            ("gpt", "run_config_v8")])
+def test_deferred_repair_keeps_original_profile_after_cutover(env, monkeypatch, player, version):
     old = load_run_config()
     old["version"] = "run_config_v7"
     for tier, fields in routing.CARBON_PROFILES.items():
         old["players"]["gemini"][f"tier{tier}"].update(fields)
         old["players"]["gpt"][f"tier{tier}"]["effort"] = fields["effort"]
+    old["players"]["gpt"]["tier1"]["model"] = "gpt-6.2-astra"
+    if version == "run_config_v8":
+        old = load_run_config()
+        old["version"] = version
+        for tier, effort in (("tier1", "xhigh"), ("tier2", "ultra")):
+            old["players"]["gpt"][tier].update(model="gpt-6.2-astra", effort=effort)
     now = RESTORE + timedelta(days=9)
     context = dict(player=player, continuous=True, now=now, quota_snapshot=lambda **kw: snap(now=now))
 

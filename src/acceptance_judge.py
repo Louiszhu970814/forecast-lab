@@ -47,7 +47,8 @@ CLAUDE_FORMAT_REPAIR_TOOLS = frozenset({"StructuredOutput"})
 # servers and is not part of this list. Known gap (GPT review 2): the probe does not list tools a
 # session adds at start, so this evidence is only accepted within the scope Louis approves (D60).
 CODEX_SAFE_TOOLS = frozenset({"functions.request_user_input", "functions.request_user_input_async",
-                              "clock.curr_time", "clock.sleep"})
+                              # 0.177.3 names the Plan-only input prompt under message_user.
+                              "message_user.request_user_input", "clock.curr_time", "clock.sleep"})
 CODEX_FAIL_CLOSED = "code-mode host is disabled"
 CODEX_VIEW_REF = re.compile(r"turn\d+view\d+")
 CODEX_VIEW_ERROR_TITLES = ("Internal Error",)

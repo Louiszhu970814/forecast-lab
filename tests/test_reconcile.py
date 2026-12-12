@@ -418,7 +418,7 @@ def test_gpt_path_uses_catalog_with_tier2_profile(ctx):
     ctx.player = "gpt"
     ctx.preflight = F.Preflight("gpt", tier=2, catalog={"test": "catalog"})
     run_good(ctx)
-    assert (ctx.adapter.requests[0].profile, ctx.adapter.requests[0].model) == ("tier2", "gpt-6.2-astra")
+    assert (ctx.adapter.requests[0].profile, ctx.adapter.requests[0].model) == ("tier2", "gpt-6.3-astra")
 
 
 @pytest.mark.parametrize("revision", ["late_audit", "config"])

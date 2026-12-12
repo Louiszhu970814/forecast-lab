@@ -325,10 +325,13 @@ def test_error_or_denied_views_are_not_opens(req):
     assert result.audit_flags == ['suspected_leak']
 
 
-def test_astra_62_forecast_excludes_experimental_tools_without_mutating_catalog():
-    entry = {'slug': 'gpt-6.2-astra', 'experimental_supported_tools': ['send_message_to_user_async']}
+@pytest.mark.parametrize('model', ['gpt-6.2-astra', 'gpt-6.3-astra'])
+def test_astra_forecast_excludes_experimental_tools_without_mutating_catalog(model):
+    entry = {'slug': model, 'experimental_supported_tools': ['send_message_to_user_async'], 'supports_search_tool': True}
     previous = {'slug': 'gpt-6-astra', 'experimental_supported_tools': ['clock']}
     restricted = gpt.restricted_catalog({'models': [entry, previous]}, entry['slug'])
     assert restricted['models'][0]['experimental_supported_tools'] == []
+    assert restricted['models'][0]['supports_search_tool'] == (model == 'gpt-6.2-astra')
+    assert entry['supports_search_tool'] is True
     assert restricted['models'][1] == previous
     assert entry['experimental_supported_tools'] == ['send_message_to_user_async']

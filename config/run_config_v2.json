@@ -1,5 +1,5 @@
 {
-  "version": "run_config_v8",
+  "version": "run_config_v9",
   "players": {
     "claude": {
       "tier1": {
@@ -27,12 +27,12 @@
     },
     "gpt": {
       "tier1": {
-        "model": "gpt-6.2-astra",
-        "effort": "xhigh"
+        "model": "gpt-6.3-astra",
+        "effort": "high"
       },
       "tier2": {
-        "model": "gpt-6.2-astra",
-        "effort": "ultra",
+        "model": "gpt-6.3-astra",
+        "effort": "high",
         "subagents_enabled": false,
         "max_subagents": 3
       }

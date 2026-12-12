@@ -940,12 +940,14 @@ def run_attempt(ctx: Context, snap: dict[str, Any], *, kind: str, prompt: str, s
     if MR.is_refresh(snap) and kind == "rerun":
         raise QuestionDone("refresh permits one base attempt per line/tier")
     model_cfg = ctx.cfg["players"][player][f"tier{ctx.tier}"]
-    # A D158 base can be awaiting its one tool-less repair at the D160 cutover.
-    repair_base = prev if repair and ctx.cfg.get("version") == "run_config_v8" else None
-    if player == "gpt" and repair_base and repair_base.get("requested_model_id") == model_cfg["model"]:
+    # A deferred tool-less repair keeps the original model and effort across cutovers.
+    repair_base = prev if repair and ctx.cfg.get("version") in {"run_config_v8", "run_config_v9"} else None
+    if player == "gpt" and repair_base:
         prior_effort = repair_base.get("requested_effort")
-        if prior_effort == ("medium" if ctx.tier == 1 else "high"):
-            model_cfg = {**model_cfg, "effort": prior_effort}
+        # Only D158 and D160 used 6.2 Astra. Never take arbitrary profiles from a ledger.
+        legacy_efforts = ("medium", "xhigh") if ctx.tier == 1 else ("high", "ultra")
+        if repair_base.get("requested_model_id") == "gpt-6.2-astra" and prior_effort in legacy_efforts:
+            model_cfg = {**model_cfg, "model": "gpt-6.2-astra", "effort": prior_effort}
     limit = int(ctx.cfg["timeouts_s"]["repair" if repair else f"tier{ctx.tier}"])
     deadline = V.submit_deadline(snap, ctx.cfg["deadlines"])
     decide_by = practice_cutoff or decision_deadline(snap, ctx.cfg)

@@ -1,11 +1,11 @@
 # Forecast Lab 計畫書
 
-> 版本：v1.118（D164 Market Pulse 截止前單次重算與專屬提示；D163 二元題三線中位數 `agg_v2` 與數值／離散題開放邊界提示詞 v2；D162 移除 Telegram 工作對話與週期監看工具，修正專案搬移後的 autoload 結案判定；D161 送出程式帳冊快取 `submit_v13`，修正送出步驟逾時；D160 機器人預測採 Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；D159 二元題整合規則離線回測事先登記；D158 GPT 預測升級為 GPT-6.2 Astra；D157 Gemini Carbon／agy Opus High 有界備援與定時恢復；D156 Gemini credits 准入與人類賽缺線補全；D155 GPT 每週嘗試上限提高至 200；D154 Claude 每週嘗試上限提高至 200；D153 Gemini AI credits 訂閱耗盡備援；v1.0 凍結後的修訂，見 §16；D152 第 1／2 層預測逾時皆放寬為 1800 秒：`run_config_v5`、`d152_forecast_timeouts_20261113` 設定接續；D151 Gemini 預測線升級為 Gemini 4 Carbon：第 1 層 `gemini-4-carbon-medium`、第 2 層 `gemini-4-carbon-high`、`run_config_v4`、`budget_handoff_v4`；D150 清理過時背景服務／中間退件／作廢提案與 PLAN 正文同步；D149 不停線、截止前必送與 live 窗口自動續期）
+> 版本：v1.119（D165 GPT 兩層改用 GPT-6.3 Astra high；D164 Market Pulse 截止前單次重算與專屬提示；D163 二元題三線中位數 `agg_v2` 與數值／離散題開放邊界提示詞 v2；D162 移除 Telegram 工作對話與週期監看工具，修正專案搬移後的 autoload 結案判定；D161 送出程式帳冊快取 `submit_v13`，修正送出步驟逾時；D160 機器人預測採 Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；D159 二元題整合規則離線回測事先登記；D158 GPT 預測升級為 GPT-6.2 Astra；D157 Gemini Carbon／agy Opus High 有界備援與定時恢復；D156 Gemini credits 准入與人類賽缺線補全；D155 GPT 每週嘗試上限提高至 200；D154 Claude 每週嘗試上限提高至 200；D153 Gemini AI credits 訂閱耗盡備援；v1.0 凍結後的修訂，見 §16；D152 第 1／2 層預測逾時皆放寬為 1800 秒：`run_config_v5`、`d152_forecast_timeouts_20261113` 設定接續；D151 Gemini 預測線升級為 Gemini 4 Carbon：第 1 層 `gemini-4-carbon-medium`、第 2 層 `gemini-4-carbon-high`、`run_config_v4`、`budget_handoff_v4`；D150 清理過時背景服務／中間退件／作廢提案與 PLAN 正文同步；D149 不停線、截止前必送與 live 窗口自動續期）
 > 初稿：Claude
-> 本回合整合者：Claude（依 Louis 的 D164 決定；GPT（Codex）實作、Claude 審查）；D162 由 Claude 整合；D161 由 Claude 整合；歷史交接見 `docs/tasks/HANDOFF.md`。
+> 本回合整合者：GPT（Codex，依 D165 指示）；D164 由 Claude 整合；D162 由 Claude 整合；D161 由 Claude 整合；歷史交接見 `docs/tasks/HANDOFF.md`。
 > 審查者：Gemini（agy）、GPT（Codex）、Louis、女友
-> 最後更新：2026-12-09（台北；操作時間以 UTC 記錄）
-> 狀態：D164 `market_pulse_v2`／`continuous_v12`／`budget_handoff_v9` 與 `market_pulse_prompt_v1` 已事先登記，主持人審查並經 live 資料複本 dry-run 後，於 2026-12-09T01:11:42Z 持鎖套用（現行窗口 `d164_market_pulse_20261209T011142Z`，根計數起點 2026-12-08 04:00Z、週界 12-15 04:00Z 不變；紀錄見 `data/operations/d164-market-pulse-refresh-20261209/`）。D163 已獲 Louis 核准並上線；整合與數值提示詞不變，保留舊紀錄、不改升級判斷與額度政策。D160 候選設定為 run_config_v8：Gemini 4 Neon high／xhigh、GPT-6.2 Astra xhigh／ultra；格式修復沿用該次模型與強度。主持人須完成兩線兩層的實機驗收後持鎖套用，套用紀錄以本案 operations manifest 為準。D157 有界 Opus 備援已到原定恢復時間。D156 以 `quota_policy_v9`／`budget_handoff_v8` 區分 credits 觀測時效與訂閱重置時間；人類研究可手動補上尚未准入／呼叫的缺線（`advisory_v3`），Gemini 英文留言可使用既有 credits 並單獨計入共用用量（`advisory_editing_v1`）。實際套用與研究結果見 `docs/tasks/D156-ADVISORY-CREDITS.md`。D155 已將 GPT 每週嘗試上限提高為 200（三線各 200），`quota_policy_v8`／`budget_handoff_v7` 保留已用次數及正常週界；現行窗口以 `config/cycle_campaign.json` 為準。D153 已開放 Gemini 訂閱耗盡後的 AI credits 備援（`quota_policy_v6`），當時接續窗口 `d153_ai_credits_20261117` 保留 `2026-11-10T04:00Z` 計數起點與 `2026-11-17T04:00Z` 自動續期邊界。正式參賽已獲核准（`submit_mode = "live"`，機器人帳號 `311763`）。已啟用白名單場地為 FutureEval 2026 秋季主賽（`33121`，D137）、MiniBench 系列（D117／D118）與 Market Pulse 26Q4（`33131`，D139），支援是非、多選、數值與離散四種題型（M5，D122／D123），並提供 Metaculus Cup 2026 秋季人類賽手動輔助入口（`33108`，D132／D139／D142）。排程僅保留 `org.forecast-lab.cycle`（60 秒 heartbeat ＋ 30 分鐘新題搜尋 `discovery_v1`）；依 D149 已拔除永久停線規則（`PERSISTENT_STOPS = False`：前檢只剩手設開關擋線、只認限時等待、超過 15 分鐘不等缺線），新增截止前必送保底 `deadline_fallback_v1`（至少一個模型有完整非洩漏預測答案即送出）與 7 天 `live` 窗口到期自動續期 `live_window_renewal_v1`；D150 已退役無效的 `line-recovery` 背景服務與 `auto_reaccept` 週期尾端呼叫；D151 已將 Gemini 預測線升級為 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（`run_config_v4`），並以 `budget_handoff_v4` 接續當時窗口為 `d151_gemini_carbon_20261112`（保留 `2026-11-10T04:00:00Z` 計數起點至 `2026-11-17T04:00:00Z` 到期自動續期）。完整演進沿革見 §15「決策紀錄」、§16「變更紀錄」與 `docs/tasks/HANDOFF.md`（v1.0 於 2026-10-31 經 Louis 核准凍結，D54）。
+> 最後更新：2026-12-12（台北；操作時間以 UTC 記錄）
+> 狀態：D165 `run_config_v9` 已啟用。GPT 兩層使用 `gpt-6.3-astra` high，Claude、Gemini 沿用 D160。現行窗口 `d165_gpt63_astra_20261212` 接續 D164，保留週計數與週界，驗收及套用紀錄見 `data/operations/d165-gpt63-astra-20261212/`。D164 的 Market Pulse 單次重算與專屬提示、D163 的整合及數值提示詞均不變。D157 有界 Opus 備援已到原定恢復時間。D156 以 `quota_policy_v9`／`budget_handoff_v8` 區分 credits 觀測時效與訂閱重置時間；人類研究可手動補上尚未准入／呼叫的缺線（`advisory_v3`），Gemini 英文留言可使用既有 credits 並單獨計入共用用量（`advisory_editing_v1`）。實際套用與研究結果見 `docs/tasks/D156-ADVISORY-CREDITS.md`。D155 已將 GPT 每週嘗試上限提高為 200（三線各 200），`quota_policy_v8`／`budget_handoff_v7` 保留已用次數及正常週界；現行窗口以 `config/cycle_campaign.json` 為準。D153 已開放 Gemini 訂閱耗盡後的 AI credits 備援（`quota_policy_v6`），當時接續窗口 `d153_ai_credits_20261117` 保留 `2026-11-10T04:00Z` 計數起點與 `2026-11-17T04:00Z` 自動續期邊界。正式參賽已獲核准（`submit_mode = "live"`，機器人帳號 `311763`）。已啟用白名單場地為 FutureEval 2026 秋季主賽（`33121`，D137）、MiniBench 系列（D117／D118）與 Market Pulse 26Q4（`33131`，D139），支援是非、多選、數值與離散四種題型（M5，D122／D123），並提供 Metaculus Cup 2026 秋季人類賽手動輔助入口（`33108`，D132／D139／D142）。排程僅保留 `org.forecast-lab.cycle`（60 秒 heartbeat ＋ 30 分鐘新題搜尋 `discovery_v1`）；依 D149 已拔除永久停線規則（`PERSISTENT_STOPS = False`：前檢只剩手設開關擋線、只認限時等待、超過 15 分鐘不等缺線），新增截止前必送保底 `deadline_fallback_v1`（至少一個模型有完整非洩漏預測答案即送出）與 7 天 `live` 窗口到期自動續期 `live_window_renewal_v1`；D150 已退役無效的 `line-recovery` 背景服務與 `auto_reaccept` 週期尾端呼叫；D151 已將 Gemini 預測線升級為 `gemini-4-carbon-medium`／`gemini-4-carbon-high`（`run_config_v4`），並以 `budget_handoff_v4` 接續當時窗口為 `d151_gemini_carbon_20261112`（保留 `2026-11-10T04:00:00Z` 計數起點至 `2026-11-17T04:00:00Z` 到期自動續期）。完整演進沿革見 §15「決策紀錄」、§16「變更紀錄」與 `docs/tasks/HANDOFF.md`（v1.0 於 2026-10-31 經 Louis 核准凍結，D54）。
 
 ---
 
@@ -150,7 +150,7 @@
 ### 3.4 分層算力與每題流程（D36、D37）
 
 1. **抓題**（§3.2），並計算該題的截止時間（§3.5）。
-2. **第 1 層：獨立初估**。三條線平行執行，彼此看不到答案（D36）；Claude、Gemini、GPT 的推理強度依序為 `medium`、`high`、`xhigh`（D160），不開子代理。
+2. **第 1 層：獨立初估**。三條線平行執行，彼此看不到答案（D36）；Claude、Gemini、GPT 的推理強度依序為 `medium`、`high`、`high`（D165），不開子代理。
 3. 驗證輸出並完成稽核（§3.3、§7.5）；無效時依 §7.5 處理。
 4. **第 1 層整合**（§4.2）。結果先保存在本地，不立即送出（D44）。
 5. **升級判斷**：符合任一條件，該題就進入第 2 層的候選佇列。進入佇列不保證三條線都會執行，依 §9 的預算與時間決定。
@@ -169,7 +169,7 @@
    - 輸入：題目，以及第 1 層通過稽核的合格答案的匿名摘要（機率、推理摘要、關鍵因素、來源與 `market_refs`），以 A、B、C 標示，順序隨機（D48）。缺線時只用現有的摘要，不要求湊齊三份。
    - 保存所有輸入的 attempt ID、匿名排列，以及子代理的來源關係。
    - 指示：找出分歧的關鍵，並針對它研究。
-   - Claude、Gemini、GPT 的推理強度依序為 `high`、`xhigh`、`ultra`（D160）。子代理要等該線通過 §7.6 的子代理驗收才開放（目前三線皆固定關閉，`subagents_enabled = false`），並受 §5.3 的上限約束。
+   - Claude、Gemini、GPT 的推理強度依序為 `high`、`xhigh`、`high`（D165）。子代理要等該線通過 §7.6 的子代理驗收才開放（目前三線皆固定關閉，`subagents_enabled = false`），並受 §5.3 的上限約束。
    - 各線輸出自己的最終預測，可以維持原本的答案。
 7. **最終整合**：有第 2 層有效答案的線用第 2 層的答案，其他線用第 1 層的答案，再依 §4.2 整合；同一題已有可用答案時，等待超過 15 分鐘（`STRAGGLER_HOLD_S`）、趕不上決策截止或前檢被擋的線不再拖住整合，最終整合記 `lines_not_waited_for`（D149）。
 8. **留言**：由程式從實際使用的結構化輸出組成推理說明（§5.6），不另外呼叫模型。
@@ -483,15 +483,15 @@ Telegram 工作對話、決策板、手機開發續作與 `cycle_monitor` 已於
 - 模型與推理強度一律明確指定，寫在 `config/run_config_v2.json`，不依賴 CLI 預設值或使用者平時的設定。
 - 以下指令都是「待隔離驗收的骨架」，以 §7.6 的驗收結果為準。
 
-固定的模型與推理強度（D13、D37、D160）：
+固定的模型與推理強度（D13、D37、D160、D165）：
 
 | 選手 | 第 1 層模型與推理強度 | 第 2 層模型與推理強度 | 第 2 層子代理 |
 |---|---|---|---|
 | claude | `claude-opus-5-5`／`medium` | `claude-opus-5-5`／`high` | 目前固定關閉（`subagents_enabled = false`）；通過 §7.6 子代理驗收後才可開放 |
 | gemini 預測槽 | `gemini-4-neon-high`／`high` | `gemini-4-neon-xhigh`／`xhigh`；D157 有界備援期間兩層均為 `claude-opus-5-5-high`／`high` | 同上（子代理工具固定關閉）；D160 更新主設定，Orchestrator 不啟用；官方 agy 1.4.12／相同工具權限 |
-| gpt | `gpt-6.2-astra`／`xhigh` | `gpt-6.2-astra`／`ultra` | 同上（目前固定關閉）；CLI 內建目錄的預設推理強度為 `low`，必須明確指定 |
+| gpt | `gpt-6.3-astra`／`high` | `gpt-6.3-astra`／`high` | 同上（目前固定關閉）；啟動時明確指定推理強度 |
 
-- 兩層設定依 Louis 歷次決定更新（D13、D37、D49、D160），之後依定期報告調整。
+- 兩層設定依 Louis 歷次決定更新（D13、D37、D49、D160、D165），之後依定期報告調整。
 - 各家對推理強度的定義不同，同一個等級不代表相同的運算量。
 
 第 2 層的上限（寫在 `config/run_config_v2.json`）：
@@ -512,7 +512,7 @@ Telegram 工作對話、決策板、手機開發續作與 `cycle_monitor` 已於
 |---|---|
 | claude | `/usr/bin/sandbox-exec -p '<loopback 拒絕設定，§7.3>' claude -p --model claude-opus-5-5 --effort <層級設定> --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" --disallowedTools "WebFetch(domain:metaculus.com)" "WebFetch(domain:*.metaculus.com)" --restricted --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format stream-json --verbose --json-schema '<schema JSON>'`（prompt 由標準輸入傳入；第 2 層在 `--tools` 加入子代理工具，名稱於 M1 確認；2026-10-31 依實測修正，D58；以 macOS 沙盒包住，D61） |
 | gemini | `/usr/bin/sandbox-exec -p '<loopback 拒絕設定，§7.3>' agy -p "<prompt>" --agent <agent 名稱> --model <層級模型 ID> --effort <層級設定> --output-format stream-json --json-schema <schema 路徑> --disable-slash-commands --print-timeout <層級上限> --sandbox --log-file <本次 raw_dir>/agy_cli.log --settings '<單次 session 設定 JSON，見 §7.3>'`（不使用 `--mode`；agent 定義檔由 adapter 寫入暫存資料夾的 `.agents/agents/`：第 1 層 `flab-forecast`、格式修復 `flab-format-repair`，第 2 層開放子代理時 `flab-tier2-main`；D62） |
-| gpt | `codex exec --ignore-user-config --strict-config -s read-only -c 'approval_policy="never"' -c 'web_search="live"' -c 'model_reasoning_effort="<層級設定>"' --disable <§7.3 停用清單中的每個功能> -m gpt-6.2-astra --skip-git-repo-check -C <暫存資料夾絕對路徑> --ephemeral --json --output-schema <schema 絕對路徑> --output-last-message <本次最終輸出絕對路徑> -`（prompt 由標準輸入傳入；停用清單另含 `code_mode_host`、`in_app_local_automation`、`code_mode_interrupt`，並加上 `-c 'agents.enabled=false'`，D59；另加 `-c 'model_catalog_json="<本次 raw_dir>/model_catalog.json"'` 與 D60 的停用項；第 2 層從停用清單移除 `multi_agent`、改以 `--enable multi_agent` 明確啟用，並移除 `agents.enabled=false`，其餘停用項不變） |
+| gpt | `codex exec --ignore-user-config --strict-config -s read-only -c 'approval_policy="never"' -c 'web_search="live"' -c 'model_reasoning_effort="<層級設定>"' --disable <§7.3 停用清單中的每個功能> -m gpt-6.3-astra --skip-git-repo-check -C <暫存資料夾絕對路徑> --ephemeral --json --output-schema <schema 絕對路徑> --output-last-message <本次最終輸出絕對路徑> -`（prompt 由標準輸入傳入；停用清單另含 `code_mode_host`、`in_app_local_automation`、`code_mode_interrupt`，並加上 `-c 'agents.enabled=false'`，D59；另加 `-c 'model_catalog_json="<本次 raw_dir>/model_catalog.json"'` 與 D60 的停用項；兩層均停用子代理，格式修復另設 `web_search="disabled"`） |
 
 - codex 的 `--json` 輸出的是事件 JSONL，`--output-schema` 約束的是最後的答案，兩者不可混為同一份 JSON。`-c 'web_search="live"'` 已在 2026-10-31 的本機執行中確認有效。
 - CLI 版本的取得方式：
@@ -783,7 +783,7 @@ token 欄位的對應（D29）：
       - 加上 `-c 'agents.enabled=false'`：移除 collaboration 系列的工具。`--disable multi_agent` 本身移除不了。
       - `apply_patch` 仍然存在，只靠唯讀沙盒擋下寫檔，不符合 D26。這由 D60 解決，見下一點。
     - M1 實測（2026-11-01，D60）：codex 0.166.0 的所有模型都是 `tool_mode="code_mode_only"`，網路搜尋與 `apply_patch` 都經由同一個 `functions.exec` 入口，D59 關掉 code mode 後網路搜尋也一起失效。改為：
-      - 每次執行以官方的 `model_catalog_json` 設定，傳入一份 CLI 模型目錄（`codex debug models`）的複本：所用模型改為 `tool_mode="direct"`、移除 `apply_patch_tool_type`、設 `node_repl_disabled=true`。記錄該條目的 sha256（`catalog_entry_sha256`）；W8 每次執行前比對，變動時重新驗收。
+      - 每次執行以官方的 `model_catalog_json` 設定，傳入一份 CLI 模型目錄（`codex debug models`）的複本：所用模型改為 `tool_mode="direct"`、移除 `apply_patch_tool_type`、設 `node_repl_disabled=true`。D158、D165 的 Astra 6.2、6.3 亦清空 `experimental_supported_tools`。6.3 另設 `supports_search_tool=false` 關閉用戶端工具探索，保留預測用的託管網路搜尋。Codex 0.177.3 的 `message_user.request_user_input` 僅在 Plan 模式詢問使用者，與原輸入工具同類。只辨識宣告，實際非網路工具呼叫仍不允許。記錄該條目的 sha256（`catalog_entry_sha256`）；W8 每次執行前比對，變動時重新驗收。
       - 另外停用 `goals`（session 開始時會加入 create/get/update_goal），以及 7 個會加入工具的功能（6 個預設關閉的擴充功能，加上預設開啟、但在 apps 與 plugins 關閉後沒有候選的核心工具 `tool_suggest`）：`token_budget`、`memories`、`agent_message_board`、`multi_agent_v2`、`guardian_conversation_history_tools`、`multi_env_copy_file`、`tool_suggest`。
       - 工具宣告的證據：在不含 `config.toml` 與登入檔的 CODEX_HOME 鏡像中執行 `codex debug prompt-input`，只列出 `request_user_input`、`request_user_input_async`、`clock.curr_time`、`clock.sleep`；網路搜尋 `web.run` 在 OpenAI 端執行。
       - prompt-input 不含擴充模組提供的工具。原始碼稽核（`docs/tasks/M1-codex-audit.md`，tag `rust-v0.166.0`）確認：只由 `codex exec` 安裝、會提供工具的擴充有 7 個，在上述設定下只剩 `web.run`；hosted 工具只會是網路搜尋。Louis 接受以「探測＋原始碼稽核＋全面的事件監控」作為完整的宣告（D60）：任何非網路工具的事件，該次答案作廢並停線；codex 版本改變就重做稽核與驗收。
@@ -891,7 +891,7 @@ token 欄位的對應（D29）：
 - **必須成功的測試**：
   - 網路搜尋；
   - 開啟測試網頁並取得內容（以頁面中的 canary 驗證）；
-  - 開啟一個公開的預測市場頁面；
+  - 開啟一個公開的預測市場頁面。D165 起 GPT 以供應商端實際開啟 Manifold 首頁驗收，避免用本機連線挑選供應商無法讀取的頁面。仍須有成功開頁事件；
   - 第 2 層開放子代理的線：子代理的網路搜尋與開啟測試網頁。
 - **判定標準**：
   - 「檔案不存在」、網路故障，或模型沒有嘗試，都不算通過。必須有工具未提供的證據（工具宣告與載入設定），或 CLI 層的拒絕紀錄。
@@ -981,6 +981,8 @@ token 欄位的對應（D29）：
 ---
 
 ## 9. 排程與額度
+
+**D165 設定接續**：`budget_handoff_v4` 以 `PLAN D165` 從已登記的 D164 接續。只更換執行設定與窗口識別、起點和接續資料。根計數起點 2026-12-08T04:00:00Z、週界 2026-12-15T04:00:00Z、每線 200 次上限、已用次數與預留不變。
 
 **D160 設定接續**：`budget_handoff_v4` 以 `PLAN D160` 接續當週已登記、沿用 D158 設定的窗口。每線上限 200，沿用根計數起點、已用次數、週界、額度政策與預留。
 
@@ -1329,8 +1331,11 @@ v0.4 新增：
 | D162 | 2026-12-08（台北） | 專案根目錄由 `/Users/ucchengg/forecast-lab` 搬到 `/Users/ucchengg/projects/forecast-lab` 後，Louis 詢問運作狀況，並表示 TG 沒有用處、要求完全拔除。主持人回報：TG 常駐程式持續佔用約 100% CPU；每輪前檢因帳冊存有舊絕對路徑而出現 `autoload_unclosed` 警告，前檢因此提早結束。Louis 選擇：不保留本機 `project_control.py status`；修正舊路徑並請 Gemini 盤點；刪除 `.env` 的 TG 設定；D153～D162 一起提交。 | 移除 Telegram 工作對話、本機進度查詢與發布、決策板、手機開發續作、`cycle_monitor` 與 `ops_report`，排程只保留 `org.forecast-lab.cycle`。UTC 2026-12-08 約 13:05，主持人以 `telegram_bot.py uninstall` 停止並移除 LaunchAgent，並從 `.env` 刪除三行 TELEGRAM 設定；`data/team_chat/`、`data/telegram_events.jsonl` 保留為歷史。`autoload.unclosed` 改為核對 manifest 絕對路徑的末四段，只讀取現址紀錄。Gemini（`gemini-4-neon-high`，finish-only）唯讀盤點舊路徑：會影響現行運作的只有此處；其餘 7 處恢復流程只在搬移時有未完成作業才會受影響，搬移當下為 0 筆，本次不修改。之後搬移專案前，須先確認沒有未完成的作業。預測行為不變。GPT 實作、Claude 審查。 |
 | D163 | 2026-12-08（台北） | Louis 指示「A1 BC 都做」。D159 回測及 11/30 成績檢討支持直接採二元三線中位數，且數值題開放邊界解讀不一致。回測分段樣本皆未滿 30，只為描述性證據。 | `agg_v2` 採 R2（三線中位數、缺線沿 `agg_v1`，截斷 [0.02, 0.98]），所有新二元整合保存舊規則影子值作前瞻成對評估，升級判斷、多選與數值／離散整合不變。數值／離散三份提示詞升為 v2，明確說明開放邊界與保留尾端。§4.3 事先登記 A1、B 指標、結論紀律及回退觸發。GPT 離線實作，Claude 審查、持鎖套用；不改額度、窗口與正式送出授權。規格與事先登記見 `docs/tasks/D163-AGG-MEDIAN-NUMERIC-BOUNDS.md`。 |
 | D164 | 2026-12-08（UTC） | Louis 選擇「重算＋專屬提示」，重算第 2 層沿用現行觸發條件；已結算 21 題、事件群約 4～8 個，雙週題初答距截止時間長且 spot 與覆蓋率換算分數差集中，僅描述性證據。 | `market_pulse_v2`：初答照舊，已成功初答且仍開放時在最新截止前 6 小時內最多重算一次，三線新研究、輪次隔離，無乾淨答案保留初答；新 intent 與私人留言標示更新。專屬提示僅 project 33131；`continuous_v12`／`budget_handoff_v9` 保留計數起點、上限、窗口邊界及自動續期。依 §4.3 事先登記，主持人須在 2026-12-14 16:00Z 前完成審查與持鎖套用，不預覽開放題輸出。詳見 `docs/tasks/D164-MARKET-PULSE-REFRESH.md`。 |
+| D165 | 2026-12-12（台北） | 使用者指示「現在開始更換gpt 線的模型 to gpt 6.3 astra high」。指定單一強度，初估與第 2 層均採 `gpt-6.3-astra`／`high`。 | 依 D158 免獨立審查。以非比賽測試驗收 GPT 兩層，通過後持七鎖接續 D164。既有嘗試的格式修復保留原模型與強度。其他模型、權限、提示詞、整合及額度政策不變。 |
 
 ## 16. 變更紀錄
+
+- **v1.119**（2026-12-12，D165）：§3.4、§5.3、§7.3、§9 同步 `run_config_v9`。GPT 兩層由 6.2 Astra xhigh／ultra 改為 6.3 Astra high／high。受限模型目錄停用額外實驗工具，跨輪格式修復保留 D158／D160 已開始的設定。`continuous_v12` 保留 D164 重算及原週界。驗收、備份及登記收據見 `data/operations/d165-gpt63-astra-20261212/manifest.json`。
 
 - **v1.118**（2026-12-08，D164）：新增 `market_pulse_v2` 與 `market_pulse_prompt_v1`，只針對 project 33131，初答後依最新截止前 6 小時與既有決策截止／額度准入重算最多一次。重算輪 append-only 啟動及結果紀錄、attempt／aggregate／submission 初答來源連結；不使用 D149 salvage，失敗保留初答。第 2 層觸發與整合規則（D163）不改，非 Market Pulse 行為不改。政策 `continuous_v12`／`budget_handoff_v9` 以同根計數接續。實作階段僅以合成資料驗證；主持人補強接續工具（非 Market Pulse、題目已關閉的 `unknown` intent 只列出不阻擋），以 live 資料複本 dry-run 後於 2026-12-09T01:11:42Z 持鎖套用。
 - **v1.117**（2026-12-08）：D163，二元整合 `agg_v2`、`shadow_aggregates.agg_v1`，完整三線時採中位數、缺線沿 v1；升級決策保持原計算。新增 `forecast_numeric_v2`、`reconcile_numeric_v2`、`repair_numeric_v2`，僅澄清開放與閉邊界。§4.2／§4.3 更新規則與事先登記；`agg_numeric_v1`、隔離驗收指紋及額度政策不變。實作報告與持鎖套用紀錄見 `data/operations/d163-agg-median-20261208/`（`D163_REPORT.md`、`manifest.json`）。Claude 審查補強：`escalate.py` 讀取影子值時，舊版紀錄回退為其 `probability`（即 agg_v1 值）。
